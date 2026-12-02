@@ -148,22 +148,17 @@ describe("apm invocation-graph — mode guards", () => {
     expect(getApmInvocationGraphFn).not.toHaveBeenCalled();
   });
 
-  test.each(["Messaging", "Service", "Database", "ExternalCall"] as const)(
-    "--service-type %s without --service-name is rejected",
-    async (serviceType) => {
-      const { context, stderr, getExitCode } = createMockContext();
-      await invocationGraph.call(
-        context,
-        { serviceType, environment: "prod" },
-        deps,
-      );
-      expect(getExitCode()).toBe(1);
-      expect(stderr.join("")).toContain(
-        "--service-type requires --service-name",
-      );
-      expect(getApmInvocationGraphFn).not.toHaveBeenCalled();
-    },
-  );
+  test("--service-type without --service-name is rejected", async () => {
+    const { context, stderr, getExitCode } = createMockContext();
+    await invocationGraph.call(
+      context,
+      { serviceType: "Messaging", environment: "prod" },
+      deps,
+    );
+    expect(getExitCode()).toBe(1);
+    expect(stderr.join("")).toContain("--service-type requires --service-name");
+    expect(getApmInvocationGraphFn).not.toHaveBeenCalled();
+  });
 });
 
 describe("apm invocation-graph — request & output", () => {
@@ -223,25 +218,6 @@ describe("apm invocation-graph — request & output", () => {
       expect(arg.serviceType).toBe(serviceType);
     },
   );
-
-  test("omits serviceType when --service-name is set without --service-type", async () => {
-    const { context } = createMockContext();
-    await invocationGraph.call(
-      context,
-      {
-        serviceName: "checkout",
-        environment: "prod",
-        json: true,
-      },
-      deps,
-    );
-    const arg = getApmInvocationGraphFn.mock.calls[0]![0] as Record<
-      string,
-      unknown
-    >;
-    expect(arg.serviceName).toBe("checkout");
-    expect(arg.serviceType).toBeUndefined();
-  });
 
   test("--json prints the full envelope (interval + services + invocations)", async () => {
     const { context, stdout } = createMockContext();

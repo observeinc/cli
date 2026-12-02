@@ -36,9 +36,15 @@ type FieldName = (typeof AVAILABLE_FIELDS)[number];
 
 const DEFAULT_FIELDS: FieldName[] = [...AVAILABLE_FIELDS];
 
+// Non-Service focal types. The server matches these exactly (case-sensitive)
+// and rejects All, External, and unknown values; omit the flag for a Service.
+const SERVICE_TYPES = ["Messaging", "Database", "ExternalCall"] as const;
+
+type ServiceType = (typeof SERVICE_TYPES)[number];
+
 interface GetApmInvocationGraphFlags {
   serviceName?: string;
-  serviceType?: string;
+  serviceType?: ServiceType;
   environment: string;
   serviceNamespace?: string;
   endpointName?: string;
@@ -193,10 +199,10 @@ export const invocationGraphCommand = defineCommand({
         optional: true,
       },
       serviceType: {
-        kind: "parsed",
-        parse: String,
+        kind: "enum",
+        values: SERVICE_TYPES,
         brief:
-          "Type of the named node (requires --service-name). Omit for Service; pass Messaging, Database, or ExternalCall",
+          "Type of the named node (requires --service-name). Omit for Service",
         optional: true,
       },
       environment: {
@@ -255,12 +261,12 @@ export const invocationGraphCommand = defineCommand({
       "",
       "  environment-wide  --environment only (optionally --service-namespace)",
       "  focal-service     --environment + --service-name (+ --direct-neighbors-only, optional --service-type)",
-      "  focal-endpoint    --environment + --service-name + --endpoint-name",
+      "  focal-endpoint    --environment + --service-name + --endpoint-name (+ optional --service-type)",
       "",
       "--service-type requires --service-name; omit it to center on a Service.",
       "Pass Messaging, Database, or ExternalCall to center on that type of the",
-      "same name. All, External, and unknown values are 400. A name that exists",
-      "only as another type returns empty arrays.",
+      "same name (values are case-sensitive). A name that exists only as another",
+      "type returns empty arrays.",
       "",
       "The graph is returned in a single response (not paginated). The query window",
       "defaults to the last hour (filled server-side); use --interval <duration>",
