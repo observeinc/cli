@@ -207,4 +207,62 @@ describe("redactArgv", () => {
       "<REDACTED>",
     ]);
   });
+
+  test("redacts user PII flags (space-separated and equals forms)", async () => {
+    const { redactArgv } = await import("./telemetry");
+    expect(
+      redactArgv([
+        "user",
+        "create",
+        "--email",
+        "ada@example.com",
+        "--label",
+        "Ada Lovelace",
+        "--sign-in-method",
+        "Sso",
+        "--sso-method",
+        "Saml",
+        "--sso-identity",
+        "ada@idp",
+        "--json",
+      ]),
+    ).toEqual([
+      "user",
+      "create",
+      "--email",
+      "<REDACTED>",
+      "--label",
+      "<REDACTED>",
+      "--sign-in-method",
+      "Sso",
+      "--sso-method",
+      "Saml",
+      "--sso-identity",
+      "<REDACTED>",
+      "--json",
+    ]);
+
+    expect(
+      redactArgv([
+        "user",
+        "create",
+        "--email=ada@example.com",
+        "--label=Ada Lovelace",
+        "--ssoIdentity=ada@idp",
+      ]),
+    ).toEqual([
+      "user",
+      "create",
+      "--email=<REDACTED>",
+      "--label=<REDACTED>",
+      "--ssoIdentity=<REDACTED>",
+    ]);
+  });
+
+  test("does not redact --label on non-user commands", async () => {
+    const { redactArgv } = await import("./telemetry");
+    expect(
+      redactArgv(["source-dataset", "create", "--label", "Logs/checkout"]),
+    ).toEqual(["source-dataset", "create", "--label", "Logs/checkout"]);
+  });
 });
