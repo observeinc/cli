@@ -1,4 +1,5 @@
 import { monitorMuteRoutes } from "./mute/index";
+import { monitorActionRoutes } from "./action/index";
 import { defineRoutes } from "../../lib/stricli-wrappers";
 import { listCommand } from "./list";
 import { viewCommand } from "./view";
@@ -7,6 +8,7 @@ import { updateCommand } from "./update";
 import { deleteCommand } from "./delete";
 import { enableCommand } from "./enable";
 import { disableCommand } from "./disable";
+import { unmuteCommand } from "./unmute";
 
 export const monitorRoutes = defineRoutes({
   routes: {
@@ -17,7 +19,9 @@ export const monitorRoutes = defineRoutes({
     delete: deleteCommand,
     enable: enableCommand,
     disable: disableCommand,
+    unmute: unmuteCommand,
     mute: monitorMuteRoutes,
+    action: monitorActionRoutes,
   },
   docs: {
     brief: "Manage observe monitors",

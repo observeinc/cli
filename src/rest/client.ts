@@ -11,6 +11,7 @@ import {
   ExternalSharesApi,
   IngestTokensApi,
   MetricsApi,
+  MonitorActionApi,
   MonitorMuteApi,
   MonitorApi,
   TagsApi,
@@ -26,6 +27,7 @@ export class ObserveRestSDK {
   public alertApi: AlertApi;
   public apmApi: APMApi;
   public dashboardsApi: DashboardsApi;
+  public monitorActionApi: MonitorActionApi;
   public monitorMuteApi: MonitorMuteApi;
   public monitorApi: MonitorApi;
   public tagsApi: TagsApi;
@@ -46,6 +48,7 @@ export class ObserveRestSDK {
     this.alertApi = new AlertApi(config);
     this.apmApi = new APMApi(config);
     this.dashboardsApi = new DashboardsApi(config);
+    this.monitorActionApi = new MonitorActionApi(config);
     this.monitorMuteApi = new MonitorMuteApi(config);
     this.monitorApi = new MonitorApi(config);
     this.tagsApi = new TagsApi(config);
