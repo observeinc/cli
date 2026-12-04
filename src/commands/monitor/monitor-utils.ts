@@ -21,3 +21,20 @@ export function ruleKindColor(
       return chalk.dim(kind);
   }
 }
+
+/** What the server prints in place of a stored secret, such as a webhook header. */
+export const REDACTED_PLACEHOLDER = "***REDACTED***";
+
+/** Dotted paths of every string in `value` that is the redaction mask. */
+export function findRedactedPaths(value: unknown, path = ""): string[] {
+  if (value === REDACTED_PLACEHOLDER) return [path || "(root)"];
+  if (Array.isArray(value)) {
+    return value.flatMap((v, i) => findRedactedPaths(v, `${path}[${i}]`));
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value).flatMap(([k, v]) =>
+      findRedactedPaths(v, path ? `${path}.${k}` : k),
+    );
+  }
+  return [];
+}
