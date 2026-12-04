@@ -24,6 +24,7 @@ import {
   loadCoverageIndex,
   MARKER,
   markdown,
+  MAX_TRIGGER_STEMS,
   type Surface,
 } from "./surface-detect";
 import type { Dump, DumpedSurface } from "./surface-dump";
@@ -651,6 +652,100 @@ describe("markdown", () => {
     expect(md).toContain("eval coverage index unreachable");
     expect(md).toContain("Coverage was not checked; the PR is not blocked.");
     expect(md).toContain("`observe query`");
+  });
+});
+
+describe("markdown eval guidance", () => {
+  const cmd = (
+    name: string,
+    tags: string[] = ["contract"],
+    change: Surface["change"] = "modified",
+  ): Surface => ({ kind: "cli", name, change, tags, files: [] });
+  const RUN_LINE =
+    "jenkins: evaluate-observe-ai --components cli --scenario-ids <scenario-ids>";
+  const noLineStartsWithJenkins = (md: string) => {
+    expect(md.split("\n").filter((l) => l.startsWith("jenkins:"))).toEqual([]);
+  };
+
+  test("covered command gets the suggested Harbor line, indented in a fence", () => {
+    const surfaces = [cmd("query"), cmd("dataset list", ["impl"])];
+    attachCoverage(surfaces, {
+      cli: { "observe query": 2, "observe dataset list": 3 },
+    });
+    const md = markdown(surfaces);
+    expect(md).toContain("**Evals were not run.**");
+    expect(md).not.toContain("under the eval gate");
+    expect(md).toContain(`\`\`\`\n    ${RUN_LINE}\n\`\`\``);
+    expect(md).toContain(
+      "description of an observe (snowflake-eng/observe) PR at the start of a line (no indent) **and push**",
+    );
+    expect(md).toContain(
+      `jq -r '[.cli["observe dataset list"], .cli["observe query"]] | map(. // []) | add | unique | .[:${String(MAX_TRIGGER_STEMS)}] | join(",")' code/js/packages/ai/src/eval/coverage-index.json`,
+    );
+    expect(md).toContain(
+      "latest released `observe` binary, not this PR's build",
+    );
+    expect(md).not.toContain("is capped at");
+    expect(md).not.toContain("**Missing eval coverage:**");
+    noLineStartsWithJenkins(md);
+  });
+
+  test("notes the stem cap when the covering stems exceed it", () => {
+    const surfaces = [cmd("apm services")];
+    attachCoverage(surfaces, { cli: { "observe apm services": 52 } });
+    expect(markdown(surfaces)).toContain(
+      `is capped at ${String(MAX_TRIGGER_STEMS)} of up to 52 covering stems`,
+    );
+  });
+
+  test("uncovered command gets the datapoints pointer, no run line", () => {
+    const surfaces = [
+      cmd("tag-key list", ["impl"]),
+      cmd("brand-new", ["contract"], "added"),
+    ];
+    attachCoverage(surfaces, { cli: { "observe tag-key list": 0 } });
+    const md = markdown(surfaces);
+    expect(md).toContain("**Evals were not run.** No covered command");
+    expect(md).toContain("add eval datapoints");
+    expect(md).toContain("`.agents/skills/ground-use-case-eval`");
+    expect(md).toContain("cli-local-binary.md");
+    expect(md).not.toContain("evaluate-observe-ai");
+    noLineStartsWithJenkins(md);
+  });
+
+  test("mixed PR: line for the covered command, pointer for the rest", () => {
+    const surfaces = [cmd("query"), cmd("brand-new", ["contract"], "added")];
+    attachCoverage(surfaces, { cli: { "observe query": 1 } });
+    const md = markdown(surfaces);
+    expect(md).toContain(RUN_LINE);
+    expect(md).toContain('.cli["observe query"]');
+    expect(md).not.toContain('.cli["observe brand-new"]');
+    expect(md).toContain("add eval datapoints");
+    noLineStartsWithJenkins(md);
+  });
+
+  test("draft gets no run line", () => {
+    const surfaces = [cmd("query"), cmd("brand-new", ["contract"], "added")];
+    attachCoverage(surfaces, { cli: { "observe query": 1 } });
+    const md = markdown(surfaces, { draft: true });
+    expect(md).toContain("**Evals were not run.** This PR is a draft");
+    expect(md).not.toContain("evaluate-observe-ai");
+    expect(md).toContain("add eval datapoints");
+    noLineStartsWithJenkins(md);
+  });
+
+  test("indirect-only change to a covered command suggests no line", () => {
+    const surfaces = [cmd("query", ["indirect"])];
+    attachCoverage(surfaces, { cli: { "observe query": 1 } });
+    const md = markdown(surfaces);
+    expect(md).toContain("No covered command has a contract or impl change");
+    expect(md).not.toContain("evaluate-observe-ai");
+  });
+
+  test("no coverage index: evals were not run, no line", () => {
+    const md = markdown([cmd("query")]);
+    expect(md).toContain("**Evals were not run.** Coverage is unknown");
+    expect(md).not.toContain("evaluate-observe-ai");
   });
 });
 
