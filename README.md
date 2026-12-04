@@ -10,6 +10,7 @@ Command line interface for [Observe Inc](https://www.observeinc.com).
 - **OPAL Query Execution** - Run OPAL queries directly from your terminal with schema-aware table output.
 - **AI Agent Skills** - List and view reusable AI-agent instruction documents stored in Observe.
 - **Alert Monitoring** - List and view alerts with severity filtering and active-only views.
+- **Monitors** - List, view, create, update, delete, enable and disable monitors. Uses the versioned monitor API (`Observe-Api-Version: 2026-10-06`) and falls back to the legacy API on accounts that do not have it yet. Secret values the server masks (`***REDACTED***`) can be sent back unchanged on update.
 - **Monitor Mutes** - Full CRUD for monitor mute rules (snoozes), targeting all monitors or a specific set.
 - **Datastream Management** - Create, list, view, and update datastreams.
 - **Documentation Search** - Semantic search across Observe's built-in documentation from your terminal.
@@ -54,6 +55,13 @@ observe skill install --all
 | `observe skill update`                  | Update installed skills to the latest version           |
 | `observe alert list`                    | List alerts with severity and status filtering          |
 | `observe alert view`                    | View full alert details                                 |
+| `observe monitor list`                  | List and search monitors                                |
+| `observe monitor view`                  | View a monitor, with its query and rules                |
+| `observe monitor create`                | Create a monitor from a JSON file                       |
+| `observe monitor update`                | Update a monitor from a JSON file                       |
+| `observe monitor delete`                | Delete a monitor                                        |
+| `observe monitor enable`                | Enable a monitor                                        |
+| `observe monitor disable`               | Disable a monitor                                       |
 | `observe monitor mute list`             | List and search monitor mute rules                      |
 | `observe monitor mute view`             | View full monitor mute rule details                     |
 | `observe monitor mute create`           | Create a monitor mute rule                              |

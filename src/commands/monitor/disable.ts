@@ -66,7 +66,6 @@ export async function disable(
 }
 
 export const disableCommand = defineCommand({
-  experimental: true,
   loader: async () => disable,
   parameters: {
     positional: {
