@@ -14,7 +14,12 @@
  *
  * Usage:
  *   bun run scripts/surface-detect.ts [--base REV] [--head REV] [--json FILE] [--markdown]
- *     [--coverage-index PATH]
+ *     [--coverage-index PATH] [--draft]
+ *
+ * The comment says evals were not run. For covered commands with a contract
+ * or impl change it suggests the observe monorepo's Harbor CLI line (fenced
+ * and indented, so no line starts with `jenkins:`); `--draft` drops it. For
+ * uncovered or unmapped commands it points at adding eval datapoints.
  *
  * `--coverage-index` (or COVERAGE_INDEX) is a JSON file mapping each
  * `observe <command>` to how many eval stems cover it. Without one, the
@@ -475,9 +480,69 @@ function coverageCell(s: Surface): string {
   return `**none** (${cov.status})`;
 }
 
+/** Cap on suggested Harbor `--scenario-ids`, as in the monorepo warning. */
+export const MAX_TRIGGER_STEMS = 15;
+/** Indent so no comment line starts with `jenkins:` (that would start a run). */
+const SUGGESTED_INDENT = "    ";
+/** The observe monorepo file that maps each command to its covering stem ids. */
+const MONOREPO_INDEX = "code/js/packages/ai/src/eval/coverage-index.json";
+const CLI_LOCAL_BINARY =
+  "`.agents/skills/ai-eval-landscape/references/cli-local-binary.md`";
+
+/** Covered commands whose contract or implementation changed. */
+function toEvaluate(surfaces: Surface[]): Surface[] {
+  return surfaces.filter(
+    (s) =>
+      s.coverage?.status === "covered" &&
+      (s.tags.includes("contract") || s.tags.includes("impl")),
+  );
+}
+
+/**
+ * The suggested Harbor line for covered commands. The stem ids stay in the
+ * monorepo (this repo is public and some ids name customers), so the line
+ * carries a placeholder and a lookup that fills it.
+ */
+function evalsNotRun(run: Surface[], draft: boolean): string[] {
+  if (!run.length)
+    return [
+      "**Evals were not run.** No covered command has a contract or impl change, so no eval line is suggested.",
+    ];
+  if (draft)
+    return [
+      "**Evals were not run.** This PR is a draft: mark it ready for review to get the line that runs the covering CLI evals.",
+    ];
+  const names = run.map((s) => indexKey(s.name)).sort();
+  const stems = run.reduce((n, s) => n + (s.coverage?.evals ?? 0), 0);
+  const keys = names.map((n) => `.cli["${n}"]`).join(", ");
+  const lookup = `jq -r '[${keys}] | map(. // []) | add | unique | .[:${String(MAX_TRIGGER_STEMS)}] | join(",")' ${MONOREPO_INDEX}`;
+  const out = [
+    `**Evals were not run.** CLI evals run in the observe monorepo on Harbor. To run the ones covering ${names.map((n) => `\`${n}\``).join(", ")}, paste this line into the description of an observe (snowflake-eng/observe) PR at the start of a line (no indent) **and push**:`,
+    "",
+    "```",
+    `${SUGGESTED_INDENT}jenkins: evaluate-observe-ai --components cli --scenario-ids <scenario-ids>`,
+    "```",
+    "",
+    `Fill \`<scenario-ids>\` with up to ${String(MAX_TRIGGER_STEMS)} covering stems (ids stay in the monorepo; this repo is public). From an observe checkout: \`${lookup}\``,
+  ];
+  if (stems > MAX_TRIGGER_STEMS)
+    out.push(
+      "",
+      `Harbor \`--scenario-ids\` is capped at ${String(MAX_TRIGGER_STEMS)} of up to ${String(stems)} covering stems.`,
+    );
+  out.push(
+    "",
+    "Harbor runs the latest released `observe` binary, not this PR's build, so the line checks this change only once it ships in a release. " +
+      `To evaluate this build first, run Harbor locally with \`OBSERVE_CLI_BIN\` (observe ${CLI_LOCAL_BINARY}).`,
+    "",
+    "If that observe PR already ran the job, the line needs `--rerun-number N` (one more than its finished runs), or the push is skipped.",
+  );
+  return out;
+}
+
 export function markdown(
   surfaces: Surface[],
-  opts: { indexError?: string } = {},
+  opts: { indexError?: string; draft?: boolean } = {},
 ): string {
   if (!surfaces.length) return "";
   const ordered = [...surfaces].sort(
@@ -506,7 +571,7 @@ export function markdown(
   const out = [
     MARKER,
     `This PR touches ${String(surfaces.length)} CLI command surface(s), ${String(contract)} with a contract change. ` +
-      "Advisory only: nothing is gated yet; under the eval gate each would need eval coverage.",
+      "Advisory: nothing is gated.",
     "",
     ...header,
     ...rows,
@@ -518,13 +583,27 @@ export function markdown(
       "Coverage was not checked; the PR is not blocked.",
     );
   }
+  out.push(
+    "",
+    ...(withCoverage
+      ? evalsNotRun(toEvaluate(ordered), opts.draft ?? false)
+      : [
+          "**Evals were not run.** Coverage is unknown, so no eval line is suggested.",
+        ]),
+  );
   const missing = ordered.filter(
     (s) =>
       s.coverage &&
       (s.coverage.status === "uncovered" || s.coverage.status === "unmapped"),
   );
   if (missing.length) {
-    out.push("", "**Missing eval coverage:**");
+    out.push(
+      "",
+      "**Missing eval coverage:** add eval datapoints for these commands; no eval line runs them yet. " +
+        "In the observe monorepo, write a Harbor stem that declares the `observe-monorepo-src-cli` surface with " +
+        "`.agents/skills/ground-use-case-eval`, then run it with the eval loop in " +
+        `${CLI_LOCAL_BINARY}.`,
+    );
     for (const s of missing.slice(0, MAX_ROWS)) {
       const label = `\`observe ${s.name}\``;
       const extra =
@@ -579,7 +658,9 @@ export function main(argv: string[]): number {
   const json = arg("--json");
   if (json) writeFileSync(json, `${JSON.stringify(report, null, 2)}\n`);
   if (argv.includes("--markdown"))
-    process.stdout.write(markdown(surfaces, { indexError }));
+    process.stdout.write(
+      markdown(surfaces, { indexError, draft: argv.includes("--draft") }),
+    );
   else if (!json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   return 0;
 }
