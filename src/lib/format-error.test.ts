@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { GqlApiError } from "../gql/gql-request";
 import { ResponseError } from "../rest/generated/runtime";
-import { FEATURE_NOT_ENABLED_MESSAGE, formatApiError } from "./format-error";
+import {
+  FEATURE_NOT_ENABLED_MESSAGE,
+  formatApiError,
+  isFeatureGateError,
+} from "./format-error";
 
 function jsonResponse(
   status: number,
@@ -145,6 +149,29 @@ describe("formatApiError", () => {
         }),
       );
       expect(await formatApiError(err)).toBe(FEATURE_NOT_ENABLED_MESSAGE);
+    });
+
+    test("treats the monitor API gate message as feature-not-enabled", async () => {
+      const err = new ResponseError(
+        jsonResponse(403, "Forbidden", {
+          type: "forbidden",
+          message:
+            "this feature is currently not accessible and will be enabled at a later date",
+        }),
+      );
+      expect(await formatApiError(err)).toBe(FEATURE_NOT_ENABLED_MESSAGE);
+      expect(await isFeatureGateError(err)).toBe(true);
+    });
+
+    test("a permission 403 is not a feature gate", async () => {
+      const err = new ResponseError(
+        jsonResponse(403, "Forbidden", {
+          type: "forbidden",
+          message: "you cannot edit this monitor",
+        }),
+      );
+      expect(await isFeatureGateError(err)).toBe(false);
+      expect(await formatApiError(err)).toContain("you cannot edit");
     });
 
     test("keeps the server message for other 403 types", async () => {
