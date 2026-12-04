@@ -29,7 +29,14 @@ const stubSdk: UpdateMonitorSdk = {
 };
 
 const forbidden = () =>
-  Promise.reject(new ResponseError(new Response("", { status: 403 })));
+  Promise.reject(
+    new ResponseError(
+      new Response(
+        '{"type":"forbidden","message":"this feature is currently not accessible and will be enabled at a later date"}',
+        { status: 403 },
+      ),
+    ),
+  );
 
 describe("updateMonitor", () => {
   beforeEach(() => {
@@ -39,7 +46,12 @@ describe("updateMonitor", () => {
   });
 
   test("sends the id as a string and does not leak config or sdk", async () => {
-    await updateMonitor({ config: CONFIG, id: 42, sdk: stubSdk, name: "n" });
+    await updateMonitor({
+      config: CONFIG,
+      id: 42,
+      sdk: stubSdk,
+      patch: { name: "n" },
+    });
     expect(calls[0]!.id).toBe("42");
     const body = calls[0]!.monitorUpdateRequest as Record<string, unknown>;
     expect(body).toEqual({ name: "n" });
@@ -50,7 +62,7 @@ describe("updateMonitor", () => {
       config: CONFIG,
       id: 42,
       sdk: stubSdk,
-      lookbackSeconds: 600,
+      patch: { lookbackSeconds: 600 },
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.observeApiVersion).toBe("2026-10-06");
@@ -61,7 +73,7 @@ describe("updateMonitor", () => {
       config: CONFIG,
       id: 42,
       sdk: stubSdk,
-      definition: { rules: [] },
+      patch: { definition: { rules: [] } },
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.observeApiVersion).toBeUndefined();
@@ -74,7 +86,7 @@ describe("updateMonitor", () => {
       config: CONFIG,
       id: 42,
       sdk: stubSdk,
-      disabled: true,
+      patch: { disabled: true },
     });
     expect(calls.map((c) => c.observeApiVersion)).toEqual([
       "2026-10-06",
@@ -89,7 +101,7 @@ describe("updateMonitor", () => {
       config: CONFIG,
       id: 42,
       sdk: stubSdk,
-      scheduling: {},
+      patch: { scheduling: {} },
     }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(VersionedNotEnabledError);
     expect(calls).toHaveLength(1);
@@ -102,10 +114,43 @@ describe("updateMonitor", () => {
       config: CONFIG,
       id: 42,
       sdk: stubSdk,
-      disabled: true,
+      patch: { disabled: true },
     }).catch((e: unknown) => e);
     expect((err as ResponseError).response.status).toBe(409);
     expect(calls).toHaveLength(1);
+  });
+
+  test("a permission 403 is surfaced, not retried on the legacy endpoint", async () => {
+    respond = () =>
+      Promise.reject(
+        new ResponseError(
+          new Response('{"type":"forbidden","message":"cannot edit monitor"}', {
+            status: 403,
+          }),
+        ),
+      );
+    const err = await updateMonitor({
+      config: CONFIG,
+      id: 42,
+      sdk: stubSdk,
+      patch: { disabled: true },
+    }).catch((e: unknown) => e);
+    expect((err as ResponseError).response.status).toBe(403);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("does not pass stray file keys to the client call", async () => {
+    await updateMonitor({
+      config: CONFIG,
+      id: 42,
+      sdk: stubSdk,
+      patch: { name: "n", sdk: "x", config: "y" },
+    });
+    expect(Object.keys(calls[0]!).sort()).toEqual([
+      "id",
+      "monitorUpdateRequest",
+      "observeApiVersion",
+    ]);
   });
 
   test("sends a masked value as it is", async () => {
@@ -114,7 +159,7 @@ describe("updateMonitor", () => {
       config: CONFIG,
       id: 42,
       sdk: stubSdk,
-      inlineActions,
+      patch: { inlineActions },
     });
     expect(calls[0]!.monitorUpdateRequest).toEqual({ inlineActions });
   });

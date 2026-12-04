@@ -47,7 +47,7 @@ export async function enable(
 
     writer.info("Enabling monitor...");
 
-    await updateMonitorImpl({ config, id, disabled: false });
+    await updateMonitorImpl({ config, id, patch: { disabled: false } });
 
     if (flags.json) {
       const result = await getMonitorImpl({ config, id });

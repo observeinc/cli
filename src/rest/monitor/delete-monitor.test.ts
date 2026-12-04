@@ -24,8 +24,15 @@ const stubSdk: DeleteMonitorSdk = {
   },
 };
 
-const status = (code: number) => () =>
-  Promise.reject(new ResponseError(new Response("", { status: code })));
+const status =
+  (code: number, body = "") =>
+  () =>
+    Promise.reject(new ResponseError(new Response(body, { status: code })));
+
+const gateClosed = status(
+  403,
+  '{"type":"forbidden","message":"this feature is currently not accessible and will be enabled at a later date"}',
+);
 
 describe("deleteMonitor", () => {
   beforeEach(() => {
@@ -41,12 +48,23 @@ describe("deleteMonitor", () => {
 
   test("falls back to the unversioned delete on 403", async () => {
     respond = (params) =>
-      params.observeApiVersion ? status(403)() : Promise.resolve();
+      params.observeApiVersion ? gateClosed() : Promise.resolve();
     await deleteMonitor({ config: CONFIG, id: 5, sdk: stubSdk });
     expect(calls).toEqual([
       { id: "5", observeApiVersion: "2026-10-06" },
       { id: "5" },
     ]);
+  });
+
+  test("a permission 403 is surfaced, not retried unversioned", async () => {
+    respond = status(403, '{"type":"forbidden","message":"cannot edit"}');
+    const err = await deleteMonitor({
+      config: CONFIG,
+      id: 5,
+      sdk: stubSdk,
+    }).catch((e: unknown) => e);
+    expect((err as ResponseError).response.status).toBe(403);
+    expect(calls).toHaveLength(1);
   });
 
   test("a 409 from a composite is reported without falling back", async () => {

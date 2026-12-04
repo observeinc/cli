@@ -37,9 +37,26 @@ export const FEATURE_NOT_ENABLED_MESSAGE =
 
 // Pre-GA APIs answer `403 feature_not_enabled` while their backend flag is off
 // for the customer; any other 403 type (e.g. failed_authorization) is a real
-// permission error and keeps the server message.
+// permission error and keeps the server message. The monitor gates answer type
+// `forbidden` with a fixed message, so that message counts too.
 async function isFeatureNotEnabled(response: Response): Promise<boolean> {
-  return (await responseErrorType(response)) === "feature_not_enabled";
+  if ((await responseErrorType(response)) === "feature_not_enabled") {
+    return true;
+  }
+  return (await readResponseErrorBody(response)).includes(
+    GATE_CLOSED_MESSAGE_FRAGMENT,
+  );
+}
+
+const GATE_CLOSED_MESSAGE_FRAGMENT = "currently not accessible";
+
+/** True for a 403 that is a closed feature gate, not a permission denial. */
+export async function isFeatureGateError(error: unknown): Promise<boolean> {
+  return (
+    error instanceof ResponseError &&
+    error.response.status === 403 &&
+    (await isFeatureNotEnabled(error.response))
+  );
 }
 
 /** The `type` field of a REST error body, if there is one. */

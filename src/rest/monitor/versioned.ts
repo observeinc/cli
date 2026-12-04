@@ -1,4 +1,4 @@
-import { ResponseError } from "../generated/runtime";
+import { isFeatureGateError } from "../../lib/format-error";
 import type { MonitorResource } from "../generated";
 import type { Monitor } from "./types";
 
@@ -33,14 +33,10 @@ export function isVersionedOnlyBody(body: Record<string, unknown>): boolean {
   return Object.keys(body).some((key) => !SHARED_KEYS.has(key));
 }
 
-export function isForbidden(err: unknown): boolean {
-  return err instanceof ResponseError && err.response.status === 403;
-}
-
 /**
- * Run the versioned request; on 403 (the account does not have the versioned
- * shapes yet) run the legacy one instead, as `monitor list` does. The legacy
- * request then reports any real permission error itself.
+ * Run the versioned request; when the feature gate is closed (the account does
+ * not have the versioned shapes yet) run the legacy one instead. Any other
+ * error, a permission 403 included, is surfaced as it is.
  */
 export async function withLegacyFallback<T>(
   versioned: () => Promise<T>,
@@ -49,7 +45,7 @@ export async function withLegacyFallback<T>(
   try {
     return await versioned();
   } catch (err) {
-    if (!isForbidden(err)) throw err;
+    if (!(await isFeatureGateError(err))) throw err;
     return legacy();
   }
 }

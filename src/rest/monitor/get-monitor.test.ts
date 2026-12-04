@@ -83,7 +83,12 @@ const getMonitorRawFn = mock((params: Record<string, unknown>) => {
 /** Versioned request: answers 403 unless a test sets it otherwise. */
 let versionedRespond: (
   params: Record<string, unknown>,
-) => Promise<unknown> = () => Promise.reject(responseError(403));
+) => Promise<unknown> = () =>
+  Promise.reject(
+    new ResponseError(
+      new Response('{"message":"currently not accessible"}', { status: 403 }),
+    ),
+  );
 
 const getMonitorFn = mock((params: Record<string, unknown>) => {
   calls.push(params);
@@ -140,7 +145,12 @@ beforeEach(() => {
   calls = [];
   getMonitorRawFn.mockClear();
   getMonitorFn.mockClear();
-  versionedRespond = () => Promise.reject(responseError(403));
+  versionedRespond = () =>
+    Promise.reject(
+      new ResponseError(
+        new Response('{"message":"currently not accessible"}', { status: 403 }),
+      ),
+    );
 });
 
 describe("getMonitor — versioned request", () => {
@@ -191,7 +201,14 @@ describe("getMonitor — versioned request", () => {
   });
 
   test("a 403 on the fallback is reported", async () => {
-    respond = () => Promise.reject(responseError(403));
+    respond = () =>
+      Promise.reject(
+        new ResponseError(
+          new Response('{"message":"currently not accessible"}', {
+            status: 403,
+          }),
+        ),
+      );
 
     const err = await captureError(
       getMonitor({ config: CONFIG, id: 9, sdk: stubSdk }),

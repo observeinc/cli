@@ -126,12 +126,11 @@ describe("monitor update — API forwarding", () => {
     expect(updateMonitorFn).toHaveBeenCalledTimes(1);
     const call = updateMonitorFn.mock.calls[0]![0] as unknown as {
       id: number;
-      name: string;
-      ruleKind: string;
+      patch: { name: string; ruleKind: string };
     };
     expect(call.id).toBe(Number(TEST_MONITOR_ID));
-    expect(call.name).toBe("Joe - Test Monitor");
-    expect(call.ruleKind).toBe(MonitorV2RuleKind.Count);
+    expect(call.patch.name).toBe("Joe - Test Monitor");
+    expect(call.patch.ruleKind).toBe(MonitorV2RuleKind.Count);
   });
 
   test("excludes effectiveScheduling from patch and uses numeric id", async () => {
@@ -150,9 +149,9 @@ describe("monitor update — API forwarding", () => {
     );
     const call = updateMonitorFn.mock.calls[0]![0] as unknown as {
       id: unknown;
-      effectiveScheduling?: unknown;
+      patch: object;
     };
-    expect(call).not.toHaveProperty("effectiveScheduling");
+    expect(call.patch).not.toHaveProperty("effectiveScheduling");
     expect(call.id).toBe(Number(TEST_MONITOR_ID));
   });
 
@@ -167,10 +166,12 @@ describe("monitor update — API forwarding", () => {
       TEST_MONITOR_ID,
       deps,
     );
-    const call = updateMonitorFn.mock.calls[0]![0] as unknown as object;
-    expect(call).not.toHaveProperty("description");
-    expect(call).not.toHaveProperty("definition");
-    expect(call).not.toHaveProperty("actionRules");
+    const { patch } = updateMonitorFn.mock.calls[0]![0] as unknown as {
+      patch: object;
+    };
+    expect(patch).not.toHaveProperty("description");
+    expect(patch).not.toHaveProperty("definition");
+    expect(patch).not.toHaveProperty("actionRules");
   });
 
   test("does not call getMonitor when --json is not set", async () => {
@@ -214,9 +215,29 @@ describe("monitor update — versioned file", () => {
     await update.call(context, { file: "/m.json" }, "42", deps);
     expect(getExitCode()).toBeUndefined();
     expect(updateMonitorFn.mock.calls[0]![0]).toMatchObject({
-      ...file,
       id: 42,
+      patch: file,
     });
+  });
+
+  test("a legacy file holding a mask is refused", async () => {
+    readFileFn.mockImplementationOnce(() =>
+      JSON.stringify({
+        name: "n",
+        definition: {},
+        actionRules: [
+          { definition: { headers: [{ value: "***REDACTED***" }] } },
+        ],
+      }),
+    );
+    updateMonitorFn.mockClear();
+    const { context, stderr, getExitCode } = createMockContext();
+    await update.call(context, { file: "/m.json" }, "42", deps);
+    expect(getExitCode()).toBe(1);
+    expect(stderr.join("")).toContain(
+      "actionRules[0].definition.headers[0].value",
+    );
+    expect(updateMonitorFn).not.toHaveBeenCalled();
   });
 });
 
