@@ -1,10 +1,10 @@
+import { isFeatureGateError } from "../../lib/format-error";
 import type { Config } from "../../lib/config";
 import { ObserveRestSDK } from "../client";
 import type { MonitorApi, MonitorCreateRequest } from "../generated";
 import {
   MONITOR_API_VERSION,
   VersionedNotEnabledError,
-  isForbidden,
   isLegacyBody,
   type AnyMonitor,
 } from "./versioned";
@@ -45,7 +45,7 @@ export async function createMonitor({
       observeApiVersion: MONITOR_API_VERSION,
     });
   } catch (err) {
-    if (isForbidden(err)) throw new VersionedNotEnabledError();
+    if (await isFeatureGateError(err)) throw new VersionedNotEnabledError();
     throw err;
   }
 }

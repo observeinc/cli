@@ -10,6 +10,7 @@ import { formatApiError } from "../../lib/format-error";
 import { muteStatusWriter } from "../../lib/writer";
 import { parseMonitorId, parseJsonFile } from "../../lib/parsers";
 import { isLegacyBody } from "../../rest/monitor/versioned";
+import { REDACTED_PLACEHOLDER, findRedactedPaths } from "./monitor-utils";
 
 const LEGACY_PATCH_KEYS = [
   "name",
@@ -66,6 +67,19 @@ export async function update(
     const raw = readFileImpl(resolve(flags.file));
     const parsed = parseJsonFile<Record<string, unknown>>(raw, "--file");
 
+    // The legacy endpoint would store a mask literally; only the versioned
+    // one keeps the stored value behind it.
+    if (isLegacyBody(parsed)) {
+      const masked = findRedactedPaths(parsed);
+      if (masked.length > 0) {
+        writer.error(
+          `--file holds masked values (${REDACTED_PLACEHOLDER}) at ${masked.join(", ")}, and the legacy shape would save the mask as the value. Remove them, or use the versioned shape.`,
+        );
+        process.exitCode = 1;
+        return;
+      }
+    }
+
     // A legacy file is cut down to the fields the unversioned PATCH reads. A
     // versioned file is a merge patch and goes whole: the server ignores its
     // read-only fields, and a masked value (***REDACTED***) in an inline
@@ -79,8 +93,7 @@ export async function update(
         ) as MonitorV2PatchRequest)
       : parsed;
 
-    // Spread first: a viewed file carries its own `id`, which must not win.
-    await updateMonitorImpl({ ...patch, config, id });
+    await updateMonitorImpl({ config, id, patch });
 
     if (flags.json) {
       const result = await getMonitorImpl({ config, id });

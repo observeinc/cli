@@ -53,7 +53,14 @@ describe("createMonitor", () => {
 
   test("a 403 on a versioned body says the versioned API is not enabled", async () => {
     respond = () =>
-      Promise.reject(new ResponseError(new Response("", { status: 403 })));
+      Promise.reject(
+        new ResponseError(
+          new Response(
+            '{"type":"forbidden","message":"this feature is currently not accessible and will be enabled at a later date"}',
+            { status: 403 },
+          ),
+        ),
+      );
     const err = await createMonitor({
       config: CONFIG,
       monitor: { name: "m", ruleKind: "Count" },

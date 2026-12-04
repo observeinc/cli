@@ -35,8 +35,11 @@ function monitorStub(overrides: Partial<Monitor> = {}): Monitor {
 }
 
 const updateMonitorFn = mock(
-  (_params: { config: Config; id: number; disabled: boolean }): Promise<void> =>
-    Promise.resolve(),
+  (_params: {
+    config: Config;
+    id: number;
+    patch: { disabled: boolean };
+  }): Promise<void> => Promise.resolve(),
 );
 
 const getMonitorFn = mock(
@@ -105,7 +108,7 @@ describe("monitor disable — API forwarding", () => {
     expect(updateMonitorFn).toHaveBeenCalledTimes(1);
     expect(updateMonitorFn.mock.calls[0]![0]).toMatchObject({
       id: Number(TEST_MONITOR_ID),
-      disabled: true,
+      patch: { disabled: true },
     });
   });
 

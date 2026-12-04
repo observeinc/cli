@@ -10,7 +10,7 @@ Command line interface for [Observe Inc](https://www.observeinc.com).
 - **OPAL Query Execution** - Run OPAL queries directly from your terminal with schema-aware table output.
 - **AI Agent Skills** - List and view reusable AI-agent instruction documents stored in Observe.
 - **Alert Monitoring** - List and view alerts with severity filtering and active-only views.
-- **Monitors** - List, view, create, update, delete, enable and disable monitors. Uses the versioned monitor API (`Observe-Api-Version: 2026-10-06`) and falls back to the legacy API on accounts that do not have it yet. Secret values the server masks (`***REDACTED***`) can be sent back unchanged on update.
+- **Monitors** - List, view, create, update, delete, enable and disable monitors. Uses the versioned monitor API (`Observe-Api-Version: 2026-10-06`) and falls back to the legacy API on accounts that do not have it yet. On accounts with the versioned API, `monitor view --json` prints the native monitor (`inputQuery`, `rules`, `sharedActions`, `inlineActions`, ...) instead of the legacy body, so scripts that read `.definition` or `.actionRules` must adapt; the legacy body is still returned where the versioned API is not enabled. Secret values the server masks (`***REDACTED***`) can be sent back unchanged on update.
 - **Monitor Mutes** - Full CRUD for monitor mute rules (snoozes), targeting all monitors or a specific set.
 - **Datastream Management** - Create, list, view, and update datastreams.
 - **Documentation Search** - Semantic search across Observe's built-in documentation from your terminal.
