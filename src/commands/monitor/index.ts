@@ -9,6 +9,7 @@ import { deleteCommand } from "./delete";
 import { enableCommand } from "./enable";
 import { disableCommand } from "./disable";
 import { unmuteCommand } from "./unmute";
+import { previewCommand } from "./preview";
 
 export const monitorRoutes = defineRoutes({
   routes: {
@@ -20,6 +21,7 @@ export const monitorRoutes = defineRoutes({
     enable: enableCommand,
     disable: disableCommand,
     unmute: unmuteCommand,
+    preview: previewCommand,
     mute: monitorMuteRoutes,
     action: monitorActionRoutes,
   },
