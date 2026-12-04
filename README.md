@@ -97,6 +97,18 @@ export OBSERVE_CLI_EXPERIMENTAL=1
 observe help            # experimental commands now appear, tagged [experimental]
 ```
 
+Monitor commands that need an account-level API (each says so when it is not enabled):
+
+| Command                             | Description                                                    |
+| ----------------------------------- | -------------------------------------------------------------- |
+| `observe monitor action list`       | List shared monitor actions (email, webhook, Slack, PagerDuty) |
+| `observe monitor action view`       | View a shared monitor action                                   |
+| `observe monitor action create`     | Create a shared monitor action from a JSON file                |
+| `observe monitor action update`     | Update a shared monitor action with a JSON merge patch         |
+| `observe monitor action delete`     | Delete a shared monitor action (`--force` unbinds first)       |
+| `observe monitor action dependents` | List the monitors and datasets that use an action              |
+| `observe monitor unmute`            | Detach a monitor from every mute rule that targets it          |
+
 Assess a project's OpenTelemetry instrumentation compatibility:
 
 ```bash
