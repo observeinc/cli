@@ -47,7 +47,7 @@ export async function disable(
 
     writer.info("Disabling monitor...");
 
-    await updateMonitorImpl({ config, id, disabled: true });
+    await updateMonitorImpl({ config, id, patch: { disabled: true } });
 
     if (flags.json) {
       const result = await getMonitorImpl({ config, id });
@@ -66,7 +66,6 @@ export async function disable(
 }
 
 export const disableCommand = defineCommand({
-  experimental: true,
   loader: async () => disable,
   parameters: {
     positional: {
