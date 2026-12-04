@@ -107,6 +107,7 @@ Monitor commands that need an account-level API (each says so when it is not ena
 | `observe monitor action update`     | Update a shared monitor action with a JSON merge patch         |
 | `observe monitor action delete`     | Delete a shared monitor action (`--force` unbinds first)       |
 | `observe monitor action dependents` | List the monitors and datasets that use an action              |
+| `observe monitor preview`           | Preview the alerts a monitor definition would raise            |
 | `observe monitor unmute`            | Detach a monitor from every mute rule that targets it          |
 
 Assess a project's OpenTelemetry instrumentation compatibility:
