@@ -9,6 +9,7 @@ import {
 } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { Config } from "../../lib/config";
+import type { AnyMonitor } from "../../rest/monitor/versioned";
 import { MonitorV2RuleKind } from "../../rest/monitor/types";
 import type { Monitor } from "../../rest/monitor/types";
 
@@ -39,7 +40,7 @@ const updateMonitorFn = mock(
 );
 
 const getMonitorFn = mock(
-  (_params: { config: Config; id: number }): Promise<Monitor | null> =>
+  (_params: { config: Config; id: number }): Promise<AnyMonitor | null> =>
     Promise.resolve(monitorStub({ disabled: false })),
 );
 

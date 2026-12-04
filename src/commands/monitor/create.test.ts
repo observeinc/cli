@@ -194,14 +194,53 @@ describe("monitor create — file validation", () => {
     expect(createMonitorFn).not.toHaveBeenCalled();
   });
 
-  test("missing definition field exits with code 1", async () => {
+  test("actionRules without definition exits with code 1", async () => {
     readFileFn.mockImplementationOnce(() =>
-      JSON.stringify({ name: "My Monitor", ruleKind: MonitorV2RuleKind.Count }),
+      JSON.stringify({
+        name: "My Monitor",
+        ruleKind: MonitorV2RuleKind.Count,
+        actionRules: [],
+      }),
     );
     const { context, stderr, getExitCode } = createMockContext();
     await create.call(context, { file: "/monitor.json" }, deps);
     expect(getExitCode()).toBe(1);
     expect(stderr.join("")).toContain("definition");
+    expect(createMonitorFn).not.toHaveBeenCalled();
+  });
+
+  test("a file without definition is the versioned shape and goes whole", async () => {
+    const body = {
+      name: "My Monitor",
+      ruleKind: "Count",
+      lookbackSeconds: 300,
+      inputQuery: { outputStage: "main", stages: [] },
+      rules: [],
+      id: "1",
+    };
+    readFileFn.mockImplementationOnce(() => JSON.stringify(body));
+    createMonitorFn.mockClear();
+    const { context, getExitCode } = createMockContext();
+    await create.call(context, { file: "/monitor.json" }, deps);
+    expect(getExitCode()).toBeUndefined();
+    expect(createMonitorFn.mock.calls[0]![0].monitor).toEqual(body);
+  });
+
+  test("a masked value exits with code 1 and names its path", async () => {
+    readFileFn.mockImplementationOnce(() =>
+      JSON.stringify({
+        name: "My Monitor",
+        ruleKind: "Count",
+        inlineActions: {
+          hook: { headers: [{ name: "X-Key", value: "***REDACTED***" }] },
+        },
+      }),
+    );
+    createMonitorFn.mockClear();
+    const { context, stderr, getExitCode } = createMockContext();
+    await create.call(context, { file: "/monitor.json" }, deps);
+    expect(getExitCode()).toBe(1);
+    expect(stderr.join("")).toContain("inlineActions.hook.headers[0].value");
     expect(createMonitorFn).not.toHaveBeenCalled();
   });
 

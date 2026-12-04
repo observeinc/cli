@@ -199,6 +199,27 @@ describe("monitor update — API forwarding", () => {
   });
 });
 
+describe("monitor update — versioned file", () => {
+  beforeEach(() => updateMonitorFn.mockClear());
+
+  test("a file without definition goes whole, masks included", async () => {
+    const file = {
+      id: "42",
+      name: "n",
+      lookbackSeconds: 600,
+      inlineActions: { hook: { headers: [{ value: "***REDACTED***" }] } },
+    };
+    readFileFn.mockImplementationOnce(() => JSON.stringify(file));
+    const { context, getExitCode } = createMockContext();
+    await update.call(context, { file: "/m.json" }, "42", deps);
+    expect(getExitCode()).toBeUndefined();
+    expect(updateMonitorFn.mock.calls[0]![0]).toMatchObject({
+      ...file,
+      id: 42,
+    });
+  });
+});
+
 describe("monitor update — output", () => {
   beforeEach(() => {
     updateMonitorFn.mockClear();

@@ -190,3 +190,53 @@ describe("monitor view — error handling", () => {
     expect(stderr.join("")).toContain("Error");
   });
 });
+
+describe("monitor view — versioned monitor", () => {
+  beforeEach(() => getMonitorFn.mockClear());
+
+  const resource = {
+    id: "42",
+    name: "Native Monitor",
+    description: null,
+    disabled: true,
+    ruleKind: "Threshold",
+    health: "Running",
+    updatedAt: "2026-12-01T00:00:00Z",
+    lookbackSeconds: 300,
+    scheduling: { automatic: true },
+    inputQuery: { outputStage: "main", stages: [] },
+    valueColumn: "value",
+    aggregation: "Avg",
+    baseline: null,
+    rules: [{ level: "Error" }],
+    sharedActions: { "7": {} },
+    inlineActions: { pager: {} },
+  };
+
+  test("text output shows the native fields and the query", async () => {
+    getMonitorFn.mockImplementationOnce(() =>
+      Promise.resolve(resource as unknown as Monitor),
+    );
+    const { context, stdout, getExitCode } = createMockContext();
+    await view.call(context, {}, "42", deps);
+    const out = stdout.join("");
+    expect(getExitCode()).toBeUndefined();
+    expect(out).toContain("Native Monitor");
+    expect(out).toContain("DISABLED");
+    expect(out).toContain("pager");
+    expect(out).toContain("Query and rules:");
+    expect(out).toContain('"lookbackSeconds": 300');
+  });
+
+  test("a masked value prints as it came", async () => {
+    getMonitorFn.mockImplementationOnce(() =>
+      Promise.resolve({
+        ...resource,
+        inlineActions: { hook: { headers: [{ value: "***REDACTED***" }] } },
+      } as unknown as Monitor),
+    );
+    const { context, stdout } = createMockContext();
+    await view.call(context, { json: true }, "42", deps);
+    expect(stdout.join("")).toContain("***REDACTED***");
+  });
+});

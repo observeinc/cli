@@ -80,8 +80,20 @@ const getMonitorRawFn = mock((params: Record<string, unknown>) => {
   return respond(params);
 });
 
+/** Versioned request: answers 403 unless a test sets it otherwise. */
+let versionedRespond: (
+  params: Record<string, unknown>,
+) => Promise<unknown> = () => Promise.reject(responseError(403));
+
+const getMonitorFn = mock((params: Record<string, unknown>) => {
+  calls.push(params);
+  return versionedRespond(params);
+});
+
 const stubSdk: GetMonitorSdk = {
   monitorApi: {
+    getMonitor:
+      getMonitorFn as unknown as GetMonitorSdk["monitorApi"]["getMonitor"],
     getMonitorRaw:
       getMonitorRawFn as unknown as GetMonitorSdk["monitorApi"]["getMonitorRaw"],
   },
@@ -127,6 +139,67 @@ async function captureError(promise: Promise<unknown>): Promise<unknown> {
 beforeEach(() => {
   calls = [];
   getMonitorRawFn.mockClear();
+  getMonitorFn.mockClear();
+  versionedRespond = () => Promise.reject(responseError(403));
+});
+
+describe("getMonitor — versioned request", () => {
+  test("returns the MonitorResource and sends the version header", async () => {
+    const resource = { id: "42", name: "m", inputQuery: null };
+    versionedRespond = () => Promise.resolve(resource);
+
+    const result = await getMonitor({ config: CONFIG, id: 42, sdk: stubSdk });
+
+    expect(result).toBe(resource as unknown as typeof result);
+    expect(calls).toEqual([{ id: "42", observeApiVersion: "2026-10-06" }]);
+    expect(getMonitorRawFn).not.toHaveBeenCalled();
+  });
+
+  test("falls back to the unversioned request on 403", async () => {
+    respond = () =>
+      Promise.resolve(
+        jsonApiResponse(200, { id: "42", name: "m", ruleKind: "Count" }),
+      );
+
+    const result = await getMonitor({ config: CONFIG, id: 42, sdk: stubSdk });
+
+    expect(calls).toEqual([
+      { id: "42", observeApiVersion: "2026-10-06" },
+      { id: "42" },
+    ]);
+    expect(result?.id).toBe("42");
+  });
+
+  test("returns null on a versioned 404 without falling back", async () => {
+    versionedRespond = () => Promise.reject(responseError(404));
+
+    expect(
+      await getMonitor({ config: CONFIG, id: 9, sdk: stubSdk }),
+    ).toBeNull();
+    expect(getMonitorRawFn).not.toHaveBeenCalled();
+  });
+
+  test("rethrows a versioned 500 without falling back", async () => {
+    versionedRespond = () => Promise.reject(responseError(500));
+
+    const err = await captureError(
+      getMonitor({ config: CONFIG, id: 9, sdk: stubSdk }),
+    );
+
+    expect((err as ResponseError).response.status).toBe(500);
+    expect(getMonitorRawFn).not.toHaveBeenCalled();
+  });
+
+  test("a 403 on the fallback is reported", async () => {
+    respond = () => Promise.reject(responseError(403));
+
+    const err = await captureError(
+      getMonitor({ config: CONFIG, id: 9, sdk: stubSdk }),
+    );
+
+    expect((err as ResponseError).response.status).toBe(403);
+    expect(calls).toHaveLength(2);
+  });
 });
 
 describe("getMonitor — field preservation", () => {
@@ -159,11 +232,12 @@ describe("getMonitor — field preservation", () => {
       sdk: stubSdk,
     });
 
-    expect(calls).toEqual([{ id: "41072994" }]);
+    expect(calls.at(-1)).toEqual({ id: "41072994" });
     expect(result).not.toBeNull();
-    expect(result!.actionRules).toEqual(actionRules);
-    expect(result!.health).toBe(MonitorHealth.Running);
-    expect(result!.effectiveScheduling).toEqual(effectiveScheduling);
+    const legacy = result as Monitor;
+    expect(legacy.actionRules).toEqual(actionRules);
+    expect(legacy.health).toBe(MonitorHealth.Running);
+    expect(legacy.effectiveScheduling).toEqual(effectiveScheduling);
     expect(result!.id).toBe("41072994");
   });
 
@@ -173,7 +247,6 @@ describe("getMonitor — field preservation", () => {
     expect(
       await getMonitor({ config: CONFIG, id: 99999, sdk: stubSdk }),
     ).toBeNull();
-    expect(calls).toHaveLength(1);
   });
 
   test("rethrows a non-404 ResponseError", async () => {
@@ -185,6 +258,5 @@ describe("getMonitor — field preservation", () => {
 
     expect(err).toBeInstanceOf(ResponseError);
     expect((err as ResponseError).response.status).toBe(500);
-    expect(calls).toHaveLength(1);
   });
 });
