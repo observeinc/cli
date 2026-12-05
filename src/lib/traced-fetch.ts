@@ -28,7 +28,8 @@ function looksLikeId(segment: string): boolean {
     /^\d+$/.test(segment) || // numeric id (dataset, monitor, ...)
     segment.includes(":") || // oid form, e.g. o:41007655
     /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(segment) || // uuid
-    /^ds1[0-9a-z]+$/i.test(segment) // opaque ingest-token id
+    /^ds1[0-9a-z]+$/i.test(segment) || // opaque ingest-token id
+    /^AXsi[\w-]+$/.test(segment) // correlation tag mapping id (base64url JSON)
   );
 }
 
