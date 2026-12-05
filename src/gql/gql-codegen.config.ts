@@ -1,15 +1,18 @@
 import { type CodegenConfig } from "@graphql-codegen/cli";
 
-const schemaUrl = process.env.OBSERVE_GQL_SPEC ?? "";
+const schemaSpec = process.env.OBSERVE_GQL_SPEC ?? "";
+const isRemoteSchema = /^https?:\/\//i.test(schemaSpec);
 
 const config: CodegenConfig = {
-  schema: {
-    [schemaUrl]: {
-      headers: {
-        Authorization: `Bearer ${process.env.OBSERVE_GQL_TOKEN}`,
-      },
-    },
-  },
+  schema: isRemoteSchema
+    ? {
+        [schemaSpec]: {
+          headers: {
+            Authorization: `Bearer ${process.env.OBSERVE_GQL_TOKEN}`,
+          },
+        },
+      }
+    : schemaSpec,
   documents: ["src/gql/**/*.graphql"],
   ignoreNoDocuments: true, // for better experience with the watcher
   generates: {
