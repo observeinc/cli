@@ -14,7 +14,12 @@
  *
  * Usage:
  *   bun run scripts/surface-detect.ts [--base REV] [--head REV] [--json FILE] [--markdown]
- *     [--coverage-index PATH]
+ *     [--coverage-index PATH] [--draft]
+ *
+ * The comment says evals were not run. Covered commands with a contract or
+ * impl change get a note that maintainers can run their evals before release;
+ * `--draft` drops it. Uncovered or unmapped commands get a pointer to add eval
+ * datapoints.
  *
  * `--coverage-index` (or COVERAGE_INDEX) is a JSON file mapping each
  * `observe <command>` to how many eval stems cover it. Without one, the
@@ -475,9 +480,36 @@ function coverageCell(s: Surface): string {
   return `**none** (${cov.status})`;
 }
 
+/** Covered commands whose contract or implementation changed. */
+function toEvaluate(surfaces: Surface[]): Surface[] {
+  return surfaces.filter(
+    (s) =>
+      s.coverage?.status === "covered" &&
+      (s.tags.includes("contract") || s.tags.includes("impl")),
+  );
+}
+
+/** What the comment says about evals, given the covered commands to run. */
+function evalsNotRun(run: Surface[], draft: boolean): string[] {
+  if (!run.length)
+    return [
+      "**Evals were not run.** No covered command has a contract or impl change.",
+    ];
+  if (draft)
+    return [
+      "**Evals were not run.** This PR is a draft; eval notes appear when it is ready for review.",
+    ];
+  const names = run.map((s) => `\`observe ${s.name}\``).join(", ");
+  return [
+    `**Evals were not run.** These commands have eval coverage; maintainers can run those evals before release through the internal eval pipeline: ${names}.`,
+    "",
+    "Evals run against the latest released CLI, so a PR's own build is evaluated only after release.",
+  ];
+}
+
 export function markdown(
   surfaces: Surface[],
-  opts: { indexError?: string } = {},
+  opts: { indexError?: string; indexLoaded?: boolean; draft?: boolean } = {},
 ): string {
   if (!surfaces.length) return "";
   const ordered = [...surfaces].sort(
@@ -506,7 +538,7 @@ export function markdown(
   const out = [
     MARKER,
     `This PR touches ${String(surfaces.length)} CLI command surface(s), ${String(contract)} with a contract change. ` +
-      "Advisory only: nothing is gated yet; under the eval gate each would need eval coverage.",
+      "Advisory: nothing is gated.",
     "",
     ...header,
     ...rows,
@@ -518,13 +550,25 @@ export function markdown(
       "Coverage was not checked; the PR is not blocked.",
     );
   }
+  // Unknown only when the index is missing or unreadable: removed commands,
+  // groups and shared rows carry no coverage even when the index loaded.
+  const indexLoaded = opts.indexLoaded ?? withCoverage;
+  out.push(
+    "",
+    ...(indexLoaded
+      ? evalsNotRun(toEvaluate(ordered), opts.draft ?? false)
+      : ["**Evals were not run.** Coverage is unknown."]),
+  );
   const missing = ordered.filter(
     (s) =>
       s.coverage &&
       (s.coverage.status === "uncovered" || s.coverage.status === "unmapped"),
   );
   if (missing.length) {
-    out.push("", "**Missing eval coverage:**");
+    out.push(
+      "",
+      "**Missing eval coverage:** add eval datapoints for these commands.",
+    );
     for (const s of missing.slice(0, MAX_ROWS)) {
       const label = `\`observe ${s.name}\``;
       const extra =
@@ -579,7 +623,13 @@ export function main(argv: string[]): number {
   const json = arg("--json");
   if (json) writeFileSync(json, `${JSON.stringify(report, null, 2)}\n`);
   if (argv.includes("--markdown"))
-    process.stdout.write(markdown(surfaces, { indexError }));
+    process.stdout.write(
+      markdown(surfaces, {
+        indexError,
+        indexLoaded,
+        draft: argv.includes("--draft"),
+      }),
+    );
   else if (!json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   return 0;
 }
