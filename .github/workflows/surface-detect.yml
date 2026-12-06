@@ -1,12 +1,11 @@
 # Advisory: list the CLI commands a PR adds, changes or removes, with eval
-# coverage and the observe monorepo line that runs the covering evals. Never
-# runs evals and never blocks the PR.
+# coverage. Never runs evals and never blocks the PR.
 name: Surface detect
 
 on:
   pull_request:
     branches: [main]
-    # ready_for_review and converted_to_draft refresh the suggested line.
+    # ready_for_review and converted_to_draft refresh the eval notes.
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
@@ -68,7 +67,7 @@ jobs:
         run: |
           # Checkout is refs/pull/N/merge; HEAD^1 is the base it was built on.
           # pull_request.base.sha can lag after main moves and pull in other PRs.
-          # A draft gets no suggested eval line.
+          # A draft gets no eval run notes.
           draft=()
           [ "$DRAFT" = true ] && draft=(--draft)
           bun run scripts/surface-detect.ts --base HEAD^1 --head HEAD \
