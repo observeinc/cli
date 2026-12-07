@@ -16,9 +16,10 @@
  *   bun run scripts/surface-detect.ts [--base REV] [--head REV] [--json FILE] [--markdown]
  *     [--coverage-index PATH] [--draft]
  *
- * The comment says evals were not run. Covered commands with a contract or
- * impl change get a note that maintainers can run their evals before release;
- * `--draft` drops it. Uncovered or unmapped commands get a pointer to add eval
+ * The comment says this check runs no evals. Covered commands with a
+ * contract or impl change get a note that their evals test the latest released
+ * CLI, so they cover the change only after release, and that testing this
+ * build before release takes a local run against it; `--draft` drops it. Uncovered or unmapped commands get a pointer to add eval
  * datapoints.
  *
  * `--coverage-index` (or COVERAGE_INDEX) is a JSON file mapping each
@@ -489,21 +490,27 @@ function toEvaluate(surfaces: Surface[]): Surface[] {
   );
 }
 
+/** Says only what this check knows: it runs nothing. */
+export const NO_EVALS = "**This check runs no evals.**";
+/** Those evals test the released binary, so running them before release says nothing about this PR's build. */
+export const RELEASED_ONLY =
+  "Those evals test the latest released CLI, so they cover this change only after it ships in a release; " +
+  "running them before then tests the previous release, not this build. To test this build before release, " +
+  "maintainers run those evals locally against it.";
+
 /** What the comment says about evals, given the covered commands to run. */
 function evalsNotRun(run: Surface[], draft: boolean): string[] {
   if (!run.length)
-    return [
-      "**Evals were not run.** No covered command has a contract or impl change.",
-    ];
+    return [`${NO_EVALS} No covered command has a contract or impl change.`];
   if (draft)
     return [
-      "**Evals were not run.** This PR is a draft; eval notes appear when it is ready for review.",
+      `${NO_EVALS} This PR is a draft; eval notes appear when it is ready for review.`,
     ];
   const names = run.map((s) => `\`observe ${s.name}\``).join(", ");
   return [
-    `**Evals were not run.** These commands have eval coverage; maintainers can run those evals before release through the internal eval pipeline: ${names}.`,
+    `${NO_EVALS} These commands have eval coverage: ${names}.`,
     "",
-    "Evals run against the latest released CLI, so a PR's own build is evaluated only after release.",
+    RELEASED_ONLY,
   ];
 }
 
@@ -557,7 +564,7 @@ export function markdown(
     "",
     ...(indexLoaded
       ? evalsNotRun(toEvaluate(ordered), opts.draft ?? false)
-      : ["**Evals were not run.** Coverage is unknown."]),
+      : [`${NO_EVALS} Coverage is unknown.`]),
   );
   const missing = ordered.filter(
     (s) =>

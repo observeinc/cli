@@ -23,6 +23,8 @@ import {
   isDumpFailure,
   loadCoverageIndex,
   MARKER,
+  NO_EVALS,
+  RELEASED_ONLY,
   markdown,
   type Surface,
 } from "./surface-detect";
@@ -660,8 +662,7 @@ describe("markdown eval notes", () => {
     tags: string[] = ["contract"],
     change: Surface["change"] = "modified",
   ): Surface => ({ kind: "cli", name, change, tags, files: [] });
-  const COVERED =
-    "These commands have eval coverage; maintainers can run those evals before release through the internal eval pipeline";
+  const COVERED = "These commands have eval coverage";
   // The comment is public: no run lines, flags, paths, files, URLs,
   // ticket keys or lookups.
   const FORBIDDEN = [
@@ -684,14 +685,15 @@ describe("markdown eval notes", () => {
       cli: { "observe query": 2, "observe dataset list": 3 },
     });
     const md = markdown(surfaces, { indexLoaded: true });
-    expect(md).toContain("**Evals were not run.**");
+    expect(md).toContain(NO_EVALS);
     expect(md).not.toContain("under the eval gate");
+    // Running the evals before release tests the old binary, so never offer that as a check.
+    expect(md).not.toMatch(/can run (those|their|the) evals before release/);
+    expect(md).not.toContain("Evals were not run");
     expect(md).toContain(
       `${COVERED}: \`observe query\`, \`observe dataset list\`.`,
     );
-    expect(md).toContain(
-      "Evals run against the latest released CLI, so a PR's own build is evaluated only after release.",
-    );
+    expect(md).toContain(RELEASED_ONLY);
     expect(md).not.toContain("**Missing eval coverage:**");
     noInternalRefs(md);
   });
@@ -703,7 +705,7 @@ describe("markdown eval notes", () => {
     ];
     attachCoverage(surfaces, { cli: { "observe tag-key list": 0 } });
     const md = markdown(surfaces, { indexLoaded: true });
-    expect(md).toContain("**Evals were not run.** No covered command");
+    expect(md).toContain(`${NO_EVALS} No covered command`);
     expect(md).toContain(
       "**Missing eval coverage:** add eval datapoints for these commands.",
     );
@@ -725,9 +727,9 @@ describe("markdown eval notes", () => {
     const surfaces = [cmd("query"), cmd("brand-new", ["contract"], "added")];
     attachCoverage(surfaces, { cli: { "observe query": 1 } });
     const md = markdown(surfaces, { indexLoaded: true, draft: true });
-    expect(md).toContain("**Evals were not run.** This PR is a draft");
+    expect(md).toContain(`${NO_EVALS} This PR is a draft`);
     expect(md).not.toContain(COVERED);
-    expect(md).not.toContain("maintainers can run");
+    expect(md).not.toContain(RELEASED_ONLY);
     expect(md).toContain("add eval datapoints");
     noInternalRefs(md);
   });
@@ -751,7 +753,7 @@ describe("markdown eval notes", () => {
 
   test("no coverage index: coverage is unknown", () => {
     const md = markdown([cmd("query")], { indexLoaded: false });
-    expect(md).toContain("**Evals were not run.** Coverage is unknown.");
+    expect(md).toContain(`${NO_EVALS} Coverage is unknown.`);
     expect(md).not.toContain(COVERED);
     noInternalRefs(md);
   });
