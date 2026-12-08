@@ -114,6 +114,11 @@ export async function list(
 
     if (format === "csv") {
       writer.write(renderAsCSV(rows.map(toCsvRow)));
+      // CSV has no field for the note, so send it to stderr and keep stdout
+      // parseable.
+      if (read.idsMissing) {
+        process.stderr.write(`${IDS_MISSING_NOTE}\n`);
+      }
       return;
     }
 

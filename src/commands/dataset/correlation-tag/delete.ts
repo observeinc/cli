@@ -151,7 +151,7 @@ export async function remove(
   }
 
   try {
-    await deleteTag({ config, datasetId, id: mappingId });
+    await deleteTag({ config, datasetId: read.datasetId, id: mappingId });
   } catch (error) {
     writer.error(
       await deleteErrorMessage({

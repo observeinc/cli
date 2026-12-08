@@ -68,7 +68,7 @@ describe("dataset correlation-tag delete", () => {
     );
   });
 
-  test("names the dataset by the server's id", async () => {
+  test("deletes from, and names, the dataset by the server's id", async () => {
     const done = createMockContext();
     await remove.call(
       done.context,
@@ -77,6 +77,8 @@ describe("dataset correlation-tag delete", () => {
       "AXsiown",
       depsWith(),
     );
+    expect(listFn.mock.calls[0]![0].datasetId).toBe("042");
+    expect(deleteFn.mock.calls[0]![0].datasetId).toBe("42");
     expect(done.stdout.join("")).toContain("on dataset 42.");
 
     const refused = createMockContext();

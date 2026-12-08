@@ -124,6 +124,23 @@ describe("dataset correlation-tag list", () => {
     );
   });
 
+  test("with CSV, sends the missing-ids note to stderr and keeps stdout CSV", async () => {
+    listFn.mockImplementation(() => Promise.resolve(readStub([flagOffTag])));
+    const { context, stdout, stderr } = createMockContext();
+    await list.call(context, { format: "csv" }, "42", deps);
+    expect(stdout.join("").trim().split("\n")).toEqual([
+      "id,tag,field,path,inherited,originId,originLabel,createdBy,discoveryRuleAlias",
+      ",service.name,attrs,svc,,,,,",
+    ]);
+    expect(stderr.join("")).toBe(`${IDS_MISSING_NOTE}\n`);
+  });
+
+  test("with CSV, writes nothing to stderr when ids are present", async () => {
+    const { context, stderr } = createMockContext();
+    await list.call(context, { format: "csv" }, "42", deps);
+    expect(stderr.join("")).toBe("");
+  });
+
   test("warns when ids are missing, and carries the warning in JSON", async () => {
     listFn.mockImplementation(() => Promise.resolve(readStub([flagOffTag])));
 
