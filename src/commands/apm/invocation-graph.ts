@@ -11,7 +11,6 @@ import {
   createColumnHelper,
   type ColumnDef,
 } from "../../lib/formatters/table";
-import { renderAsCSV } from "../../lib/formatters/csv";
 import { resolveWindow, timeWindowFlags } from "../../lib/time-window";
 import {
   type OutputFormat,
@@ -37,9 +36,16 @@ type FieldName = (typeof AVAILABLE_FIELDS)[number];
 
 const DEFAULT_FIELDS: FieldName[] = [...AVAILABLE_FIELDS];
 
+// Non-Service focal types. The server matches these exactly (case-sensitive)
+// and rejects All, External, and unknown values; omit the flag for a Service.
+const SERVICE_TYPES = ["Messaging", "Database", "ExternalCall"] as const;
+
+type ServiceType = (typeof SERVICE_TYPES)[number];
+
 interface GetApmInvocationGraphFlags {
   serviceName?: string;
-  environment?: string;
+  serviceType?: ServiceType;
+  environment: string;
   serviceNamespace?: string;
   endpointName?: string;
   directNeighborsOnly?: boolean;
@@ -94,22 +100,14 @@ export async function invocationGraph(
 
   const format = flags.json ? ("json" as const) : flags.format;
   const writer = muteStatusWriter(_writer, {
-    muted: format === "json" || format === "csv",
+    muted: format === "json",
   });
 
-  // Mode guards mirror the server's cross-field rules in apm/handler.go, in the
-  // same order: the graph is always scoped to a single environment
-  // (--environment is required in every mode; there is no cross-environment
-  // graph), and --endpoint-name / --direct-neighbors-only each need a focal
-  // --service-name. Validated up front so we never reach the catch block for
-  // pure input errors.
-  if (!flags.environment) {
-    writer.error(
-      "--environment is required: the invocation graph is always scoped to a single environment.",
-    );
-    process.exitCode = 1;
-    return;
-  }
+  // Mode guards mirror the server's cross-field rules: --endpoint-name,
+  // --direct-neighbors-only, and --service-type each need a focal
+  // --service-name. --environment is required by the flag definition (the
+  // graph is always single-environment). Validated up front so we never reach
+  // the catch block for pure input errors.
   if (flags.endpointName && !flags.serviceName) {
     writer.error("--endpoint-name requires --service-name.");
     process.exitCode = 1;
@@ -117,6 +115,11 @@ export async function invocationGraph(
   }
   if (flags.directNeighborsOnly && !flags.serviceName) {
     writer.error("--direct-neighbors-only requires --service-name.");
+    process.exitCode = 1;
+    return;
+  }
+  if (flags.serviceType && !flags.serviceName) {
+    writer.error("--service-type requires --service-name.");
     process.exitCode = 1;
     return;
   }
@@ -131,6 +134,7 @@ export async function invocationGraph(
     const response = await getApmInvocationGraphImpl({
       config,
       serviceName: flags.serviceName,
+      serviceType: flags.serviceType,
       environment: flags.environment,
       serviceNamespace: flags.serviceNamespace,
       endpointName: flags.endpointName,
@@ -144,11 +148,6 @@ export async function invocationGraph(
     // consumers need both per-edge metrics and per-service redMetrics.
     if (format === "json") {
       writer.write(JSON.stringify(response, null, 2));
-      return;
-    }
-
-    if (format === "csv") {
-      writer.write(renderAsCSV(response.invocations));
       return;
     }
 
@@ -188,7 +187,6 @@ function parseFields(value: string): FieldName[] {
 }
 
 export const invocationGraphCommand = defineCommand({
-  experimental: true,
   loader: async () => invocationGraph,
   parameters: {
     positional: { kind: "tuple", parameters: [] },
@@ -196,15 +194,22 @@ export const invocationGraphCommand = defineCommand({
       serviceName: {
         kind: "parsed",
         parse: String,
-        brief: "Center the graph on one service (focal mode)",
+        brief:
+          "Center the graph on a named node (Service by default; use --service-type for Messaging, Database, or ExternalCall)",
+        optional: true,
+      },
+      serviceType: {
+        kind: "enum",
+        values: SERVICE_TYPES,
+        brief:
+          "Type of the named node (requires --service-name). Omit for Service",
         optional: true,
       },
       environment: {
         kind: "parsed",
         parse: String,
-        brief:
-          "deployment.environment.name (required); the graph is always scoped to one environment",
-        optional: true,
+        brief: "Exact deployment.environment.name (no prefix matching)",
+        optional: false,
       },
       serviceNamespace: {
         kind: "parsed",
@@ -234,8 +239,8 @@ export const invocationGraphCommand = defineCommand({
       },
       format: {
         kind: "enum",
-        values: ["json", "csv"],
-        brief: "Output format (json, csv)",
+        values: ["json"],
+        brief: "Output format (json)",
         optional: true,
       },
       json: {
@@ -249,13 +254,19 @@ export const invocationGraphCommand = defineCommand({
     brief: "Get the APM service-to-service invocation graph",
     fullDescription: [
       "Return the service dependency graph for a window: services and the calls",
-      "between them, each edge carrying request/error/latency metrics. The graph",
-      "is always scoped to a single environment — --environment is required in",
-      "every mode; there is no cross-environment graph. Three modes:",
+      "between them, each edge carrying request/error/latency metrics (rates are",
+      "per second). The graph is always scoped to a single environment —",
+      "--environment is required in every mode; there is no cross-environment",
+      "graph. Three modes:",
       "",
       "  environment-wide  --environment only (optionally --service-namespace)",
-      "  focal-service     --environment + --service-name (+ --direct-neighbors-only)",
-      "  focal-endpoint    --environment + --service-name + --endpoint-name",
+      "  focal-service     --environment + --service-name (+ --direct-neighbors-only, optional --service-type)",
+      "  focal-endpoint    --environment + --service-name + --endpoint-name (+ optional --service-type)",
+      "",
+      "--service-type requires --service-name; omit it to center on a Service.",
+      "Pass Messaging, Database, or ExternalCall to center on that type of the",
+      "same name (values are case-sensitive). A name that exists only as another",
+      "type returns empty arrays.",
       "",
       "The graph is returned in a single response (not paginated). The query window",
       "defaults to the last hour (filled server-side); use --interval <duration>",

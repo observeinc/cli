@@ -6,18 +6,17 @@
 
 import { deleteDatastream as gqlDeleteDatastream } from "../src/gql/datastream/delete-datastream";
 import { deleteDataset as gqlDeleteDataset } from "../src/gql/dataset/delete-dataset";
-import { deleteIngestToken as gqlDeleteIngestToken } from "../src/gql/ingest-token/delete-ingest-token";
+import { untrackShareTable } from "../src/rest/inbound-share/untrack-share-table";
+import { deleteIngestToken } from "../src/rest/ingest-token/delete-ingest-token";
 import { deleteSkill as restDeleteSkill } from "../src/rest/skill/delete-skill";
+import { deleteSourceDataset as restDeleteSourceDataset } from "../src/rest/source-dataset/delete-source-dataset";
 import type { Config } from "../src/lib/config";
 
-export async function deleteIngestToken(
+export async function cleanupIngestToken(
   config: Config,
   id: string,
 ): Promise<void> {
-  const success = await gqlDeleteIngestToken(config, { id });
-  if (!success) {
-    throw new Error(`deleteIngestToken returned false for ingest token ${id}`);
-  }
+  await deleteIngestToken({ config, id });
 }
 
 export async function deleteDatastream(
@@ -35,6 +34,22 @@ export async function deleteDataset(config: Config, id: string): Promise<void> {
   if (!success) {
     throw new Error(`deleteDataset returned false for dataset ${id}`);
   }
+}
+
+export async function deleteSourceDataset(
+  config: Config,
+  id: string,
+): Promise<void> {
+  await restDeleteSourceDataset({ config, id, force: true });
+}
+
+/** Untracks a share table, which also deletes the dataset it was tracked as. */
+export async function untrackTrackedShareTable(
+  config: Config,
+  shareId: string,
+  tableId: string,
+): Promise<void> {
+  await untrackShareTable({ config, shareId, tableId });
 }
 
 export async function deleteSkill(config: Config, id: string): Promise<void> {

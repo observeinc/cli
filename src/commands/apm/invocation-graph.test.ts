@@ -148,19 +148,15 @@ describe("apm invocation-graph — mode guards", () => {
     expect(getApmInvocationGraphFn).not.toHaveBeenCalled();
   });
 
-  test("--service-name without --environment is rejected", async () => {
+  test("--service-type without --service-name is rejected", async () => {
     const { context, stderr, getExitCode } = createMockContext();
-    await invocationGraph.call(context, { serviceName: "checkout" }, deps);
+    await invocationGraph.call(
+      context,
+      { serviceType: "Messaging", environment: "prod" },
+      deps,
+    );
     expect(getExitCode()).toBe(1);
-    expect(stderr.join("")).toContain("--environment is required");
-    expect(getApmInvocationGraphFn).not.toHaveBeenCalled();
-  });
-
-  test("no --environment is rejected (required in every mode)", async () => {
-    const { context, stderr, getExitCode } = createMockContext();
-    await invocationGraph.call(context, {}, deps);
-    expect(getExitCode()).toBe(1);
-    expect(stderr.join("")).toContain("--environment is required");
+    expect(stderr.join("")).toContain("--service-type requires --service-name");
     expect(getApmInvocationGraphFn).not.toHaveBeenCalled();
   });
 });
@@ -196,8 +192,32 @@ describe("apm invocation-graph — request & output", () => {
     });
     expect(arg.limit).toBeUndefined();
     expect(arg.offset).toBeUndefined();
+    expect(arg.serviceType).toBeUndefined();
     expect(typeof arg.startTime).toBe("string");
   });
+
+  test.each(["Messaging", "Database", "ExternalCall"] as const)(
+    "forwards serviceType %s when --service-name and --service-type are set",
+    async (serviceType) => {
+      const { context } = createMockContext();
+      await invocationGraph.call(
+        context,
+        {
+          serviceName: "kafka",
+          serviceType,
+          environment: "prod",
+          json: true,
+        },
+        deps,
+      );
+      const arg = getApmInvocationGraphFn.mock.calls[0]![0] as Record<
+        string,
+        unknown
+      >;
+      expect(arg.serviceName).toBe("kafka");
+      expect(arg.serviceType).toBe(serviceType);
+    },
+  );
 
   test("--json prints the full envelope (interval + services + invocations)", async () => {
     const { context, stdout } = createMockContext();
@@ -252,18 +272,6 @@ describe("apm invocation-graph — request & output", () => {
     const out = stdout.join("");
     expect(out).toContain("mode: environment-wide (prod)");
     expect(out).toContain("No invocations found");
-  });
-
-  test("--format csv renders the invocation rows", async () => {
-    const { context, stdout } = createMockContext();
-    await invocationGraph.call(
-      context,
-      { environment: "prod", format: "csv" },
-      deps,
-    );
-    const out = stdout.join("");
-    expect(out).toContain("source");
-    expect(out).toContain("web");
   });
 
   test("--fields selects a subset of columns", async () => {
