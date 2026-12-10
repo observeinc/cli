@@ -1,10 +1,12 @@
-# Advisory: list the CLI commands a PR adds, changes or removes, so eval
-# coverage can be checked. Never blocks the PR.
+# Advisory: list the CLI commands a PR adds, changes or removes, with eval
+# coverage. Never runs evals and never blocks the PR.
 name: Surface detect
 
 on:
   pull_request:
     branches: [main]
+    # ready_for_review and converted_to_draft refresh the eval notes.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -58,14 +60,18 @@ jobs:
           OBSERVE_GQL_TOKEN: ${{ secrets.OBSERVE_GQL_TOKEN }}
           OBSERVE_GQL_SPEC: ${{ secrets.OBSERVE_GQL_SPEC }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         # Coverage comes from scripts/eval-coverage.json as committed at the
         # base (HEAD^1), per-command counts the observe Harbor nightly
         # maintains, so the PR's own copy cannot mark itself covered.
         run: |
           # Checkout is refs/pull/N/merge; HEAD^1 is the base it was built on.
           # pull_request.base.sha can lag after main moves and pull in other PRs.
+          # A draft gets no eval run notes.
+          draft=()
+          [ "$DRAFT" = true ] && draft=(--draft)
           bun run scripts/surface-detect.ts --base HEAD^1 --head HEAD \
-            --json surface-report.json --markdown > surface-comment.md
+            --json surface-report.json --markdown "${draft[@]}" > surface-comment.md
           cat surface-comment.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
