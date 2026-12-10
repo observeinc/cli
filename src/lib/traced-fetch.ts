@@ -33,6 +33,13 @@ function looksLikeId(segment: string): boolean {
 }
 
 /**
+ * Path segments whose next segment is always an id, whatever it looks like.
+ * For ids the server may reformat at any time, such as correlation tag
+ * mapping ids, the position is the only stable signal.
+ */
+const ID_PARENT_SEGMENTS = new Set(["correlation-tags"]);
+
+/**
  * Low-cardinality span name for a request, e.g. "POST /v1/dataset/:id".
  *
  * Id-like path segments are collapsed to `:id` so per-id URLs don't explode the
@@ -40,9 +47,14 @@ function looksLikeId(segment: string): boolean {
  */
 export function defaultSpanName(method: string, url: string): string {
   try {
-    const route = new URL(url).pathname
-      .split("/")
-      .map((segment) => (looksLikeId(segment) ? ":id" : segment))
+    const segments = new URL(url).pathname.split("/");
+    const route = segments
+      .map((segment, i) =>
+        segment !== "" &&
+        (looksLikeId(segment) || ID_PARENT_SEGMENTS.has(segments[i - 1] ?? ""))
+          ? ":id"
+          : segment,
+      )
       .join("/");
     return `${method} ${route}`;
   } catch {
