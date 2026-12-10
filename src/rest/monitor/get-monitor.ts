@@ -2,6 +2,11 @@ import type { Config } from "../../lib/config";
 import { ObserveRestSDK } from "../client";
 import { type MonitorApi, ResponseError } from "../generated";
 import type { Monitor } from "./types";
+import {
+  MONITOR_API_VERSION,
+  type AnyMonitor,
+  withLegacyFallback,
+} from "./versioned";
 
 /** Fields GET /v1/monitors/{id} returns that a generated client may drop. */
 const MONITOR_GET_PRESERVE_KEYS = [
@@ -36,9 +41,13 @@ export function preserveMonitorGetFields(
 }
 
 export interface GetMonitorSdk {
-  monitorApi: Pick<MonitorApi, "getMonitorRaw">;
+  monitorApi: Pick<MonitorApi, "getMonitor" | "getMonitorRaw">;
 }
 
+/**
+ * Get one monitor: the native `MonitorResource` when the account has the
+ * versioned API, the legacy `Monitor` body otherwise. Null when it is not found.
+ */
 export async function getMonitor({
   config,
   id,
@@ -47,30 +56,41 @@ export async function getMonitor({
   config: Config;
   id: number;
   sdk?: GetMonitorSdk;
-}): Promise<Monitor | null> {
+}): Promise<AnyMonitor | null> {
   const client = sdk ?? new ObserveRestSDK(config);
   try {
-    // No Observe-Api-Version header, so this is the unversioned request and
-    // the body is `Monitor`, not the generated MonitorResource it is typed as.
-    const response = await client.monitorApi.getMonitorRaw({ id: String(id) });
-    // Clone first: JSONApiResponse.value() calls raw.json() and consumes the body.
-    const rawBody: unknown = await response.raw.clone().json();
-    const parsed = (await response.value()) as unknown as Monitor;
-    if (
-      rawBody !== null &&
-      typeof rawBody === "object" &&
-      !Array.isArray(rawBody)
-    ) {
-      return preserveMonitorGetFields(
-        parsed,
-        rawBody as Record<string, unknown>,
-      );
-    }
-    return parsed;
+    return await withLegacyFallback<AnyMonitor>(
+      () =>
+        client.monitorApi.getMonitor({
+          id: String(id),
+          observeApiVersion: MONITOR_API_VERSION,
+        }),
+      () => getLegacyMonitor(client, id),
+    );
   } catch (error) {
     if (error instanceof ResponseError && error.response.status === 404) {
       return null;
     }
     throw error;
   }
+}
+
+async function getLegacyMonitor(
+  client: GetMonitorSdk,
+  id: number,
+): Promise<Monitor> {
+  // No Observe-Api-Version header, so the body is `Monitor`, not the
+  // generated MonitorResource it is typed as.
+  const response = await client.monitorApi.getMonitorRaw({ id: String(id) });
+  // Clone first: JSONApiResponse.value() calls raw.json() and consumes the body.
+  const rawBody: unknown = await response.raw.clone().json();
+  const parsed = (await response.value()) as unknown as Monitor;
+  if (
+    rawBody !== null &&
+    typeof rawBody === "object" &&
+    !Array.isArray(rawBody)
+  ) {
+    return preserveMonitorGetFields(parsed, rawBody as Record<string, unknown>);
+  }
+  return parsed;
 }
