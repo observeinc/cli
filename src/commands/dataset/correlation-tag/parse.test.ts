@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { FEATURE_NOT_ENABLED_MESSAGE } from "../../../lib/format-error";
 import {
   checkDeleteRow,
+  describeMapping,
   describeSource,
   displayPath,
   validateDatasetId,
@@ -84,6 +85,16 @@ describe("describeSource", () => {
   });
 });
 
+describe("describeMapping", () => {
+  test("names the tag, field and path", () => {
+    const [own, whole] = readStub().correlationTags;
+    expect(describeMapping(own!)).toBe("service.name on attrs, path svc");
+    expect(describeMapping(whole!)).toBe(
+      "host.name on host, path (whole field)",
+    );
+  });
+});
+
 describe("checkDeleteRow", () => {
   const own = {
     datasetId: "42",
@@ -92,94 +103,113 @@ describe("checkDeleteRow", () => {
     path: "svc",
   };
 
-  test("allows a mapping that matches the flags", () => {
+  function refusal(args: Parameters<typeof checkDeleteRow>[0]) {
+    const result = checkDeleteRow(args);
+    return "refusal" in result ? result.refusal : undefined;
+  }
+
+  test("returns the row the id names when the flags match", () => {
     expect(
       checkDeleteRow({ read: readStub(), mappingId: "AXsiown", ...own }),
-    ).toBeUndefined();
+    ).toEqual({
+      row: expect.objectContaining({
+        id: "AXsiown",
+        tag: "service.name",
+        field: "attrs",
+        path: "svc",
+      }),
+    });
+  });
+
+  test("allows the id alone, with no flags to check", () => {
+    expect(
+      checkDeleteRow({
+        read: readStub(),
+        datasetId: "42",
+        mappingId: "AXsiown",
+      }),
+    ).toEqual({ row: expect.objectContaining({ id: "AXsiown" }) });
+  });
+
+  test("checks only the flags given", () => {
+    for (const flags of [
+      { tag: "service.name" },
+      { field: "attrs" },
+      { path: "svc" },
+      { tag: "service.name", field: "attrs" },
+    ]) {
+      expect(
+        refusal({
+          read: readStub(),
+          datasetId: "42",
+          mappingId: "AXsiown",
+          ...flags,
+        }),
+      ).toBeUndefined();
+    }
   });
 
   test("refuses while ids are missing", () => {
     expect(
-      checkDeleteRow({
-        read: readStub([flagOffTag]),
-        mappingId: "AXsiown",
-        ...own,
-      }),
+      refusal({ read: readStub([flagOffTag]), mappingId: "AXsiown", ...own }),
     ).toBe(FEATURE_NOT_ENABLED_MESSAGE);
   });
 
   test("refuses an unknown id", () => {
-    expect(
-      checkDeleteRow({ read: readStub(), mappingId: "AXsigone", ...own }),
-    ).toBe(
+    expect(refusal({ read: readStub(), mappingId: "AXsigone", ...own })).toBe(
       "Dataset 42 has no mapping with id AXsigone. It may be gone already. Run list again.",
+    );
+  });
+
+  test("on a dataset with no mappings, says the flag state is unknown", () => {
+    expect(refusal({ read: readStub([]), mappingId: "AXsigone", ...own })).toBe(
+      "Dataset 42 has no correlation tags, so it has no mapping with id AXsigone. Check the dataset id. If the correlation tag write API is off for this customer, create and delete also fail.",
     );
   });
 
   test("refuses an id that names another tag, field or path", () => {
     expect(
-      checkDeleteRow({
-        read: readStub(),
-        mappingId: "AXsiown",
-        ...own,
-        path: "",
-      }),
+      refusal({ read: readStub(), mappingId: "AXsiown", ...own, path: "" }),
     ).toBe(
-      "Mapping AXsiown names tag service.name on field attrs, path svc, not tag service.name on field attrs, path (whole field). Nothing was deleted.",
+      'Mapping AXsiown names tag service.name on field attrs, path svc. That does not match --path "". Nothing was deleted.',
     );
     expect(
-      checkDeleteRow({
+      refusal({
+        read: readStub(),
+        datasetId: "42",
+        mappingId: "AXsiown",
+        tag: "host.name",
+      }),
+    ).toContain("That does not match --tag host.name. Nothing was deleted.");
+    expect(
+      refusal({
         read: readStub(),
         mappingId: "AXsiown",
         ...own,
         tag: "host.name",
-      }),
-    ).toContain("not tag host.name on field attrs");
-    expect(
-      checkDeleteRow({
-        read: readStub(),
-        mappingId: "AXsiown",
-        ...own,
         field: "body",
       }),
-    ).toContain("not tag service.name on field body");
+    ).toContain("That does not match --tag host.name, --field body.");
   });
 
   test("refuses an inherited mapping, naming its origin", () => {
     expect(
-      checkDeleteRow({
+      refusal({
         read: readStub(),
         datasetId: "42",
         mappingId: "AXsiinherited",
-        tag: "k8s.namespace",
-        field: "namespace",
-        path: "",
       }),
     ).toBe(
       "Inherited from dataset Logs/raw (41). Only that dataset can remove it, and removing it there changes every dataset that inherits it.",
     );
     expect(
-      checkDeleteRow({
-        read: readStub(),
-        datasetId: "42",
-        mappingId: "AXsihidden",
-        tag: "k8s.pod",
-        field: "pod",
-        path: "",
-      }),
+      refusal({ read: readStub(), datasetId: "42", mappingId: "AXsihidden" }),
     ).toStartWith("Inherited from dataset 40. ");
   });
 
   test("refuses a mapping a discovery rule manages", () => {
     expect(
-      checkDeleteRow({
-        read: readStub(),
-        datasetId: "42",
-        mappingId: "AXsirule",
-        tag: "cloud.region",
-        field: "region",
-        path: "",
-      }),
+      refusal({ read: readStub(), datasetId: "42", mappingId: "AXsirule" }),
     ).toBe(
       'Discovery rule "aws-region" manages this mapping, so the API refuses to remove it.',
     );
@@ -187,7 +217,7 @@ describe("checkDeleteRow", () => {
 
   test("reports a mismatch before inheritance", () => {
     expect(
-      checkDeleteRow({ read: readStub(), mappingId: "AXsiinherited", ...own }),
+      refusal({ read: readStub(), mappingId: "AXsiinherited", ...own }),
     ).toContain("Nothing was deleted.");
   });
 });

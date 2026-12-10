@@ -13,18 +13,18 @@ import { errorType, formatApiError } from "../../../lib/format-error";
 import { muteStatusWriter } from "../../../lib/writer";
 import {
   checkDeleteRow,
+  describeMapping,
   displayPath,
   INHERITED_REFUSAL,
   PATH_SYNTAX,
   RULE_MANAGED_REFUSAL,
   SYSTEM_MANAGED_REFUSAL,
   validateDatasetId,
-  validateField,
 } from "./parse";
 
 interface DeleteCorrelationTagFlags {
-  tag: string;
-  field: string;
+  tag?: string;
+  field?: string;
   path?: string;
   yes?: boolean;
   json?: boolean;
@@ -77,7 +77,6 @@ export async function remove(
   } = deps;
   const { process, writer: _writer } = this;
   const writer = muteStatusWriter(_writer, { muted: flags.json === true });
-  const path = flags.path ?? "";
 
   if (flags.json && !flags.yes) {
     writer.error(
@@ -89,7 +88,6 @@ export async function remove(
 
   try {
     validateDatasetId(datasetId);
-    validateField(flags.field);
   } catch (e) {
     writer.error(e instanceof Error ? e.message : String(e));
     process.exitCode = 1;
@@ -124,21 +122,24 @@ export async function remove(
     return;
   }
 
-  const refusal = checkDeleteRow({
+  const check = checkDeleteRow({
     read,
     datasetId: read.datasetId,
     mappingId,
     tag: flags.tag,
     field: flags.field,
-    path,
+    path: flags.path,
   });
-  if (refusal !== undefined) {
-    writer.error(refusal);
+  if ("refusal" in check) {
+    writer.error(check.refusal);
     process.exitCode = 1;
     return;
   }
+  // Describe what the server says the id names, not what the flags say.
+  const { row } = check;
+  const dataset = `${read.label} (${read.datasetId})`;
 
-  const description = `${flags.tag} on ${flags.field}, path ${displayPath(path)}`;
+  const description = `${describeMapping(row)}, on dataset ${dataset}`;
   if (!flags.yes) {
     const confirm =
       confirmFn ??
@@ -170,9 +171,9 @@ export async function remove(
         {
           datasetId: read.datasetId,
           id: mappingId,
-          tag: flags.tag,
-          field: flags.field,
-          path,
+          tag: row.tag,
+          field: row.field,
+          path: row.path,
           removed: true,
         },
         null,
@@ -184,7 +185,7 @@ export async function remove(
 
   writer.write(
     chalk.green(
-      `Removed correlation tag ${flags.tag} from field ${flags.field}, path ${displayPath(path)}, on dataset ${read.datasetId}.`,
+      `Removed correlation tag ${row.tag} from field ${row.field}, path ${displayPath(row.path)}, on dataset ${dataset}.`,
     ),
   );
   writer.write(
@@ -216,17 +217,20 @@ export const deleteCommand = defineCommand({
       tag: {
         kind: "parsed",
         parse: String,
-        brief: "Tag key the mapping names, as shown by list",
+        brief: "Refuse unless the mapping has this tag key",
+        optional: true,
       },
       field: {
         kind: "parsed",
         parse: String,
-        brief: "Field the mapping names, as shown by list",
+        brief: "Refuse unless the mapping is on this field",
+        optional: true,
       },
       path: {
         kind: "parsed",
         parse: String,
-        brief: "Path the mapping names (default: the whole field)",
+        brief:
+          'Refuse unless the mapping has this path ("" for the whole field)',
         optional: true,
       },
       yes: {
@@ -250,11 +254,15 @@ export const deleteCommand = defineCommand({
       "Remove one correlation tag mapping from a dataset, via",
       "DELETE /v1/datasets/{datasetId}/correlation-tags/{id}.",
       "",
-      "--tag, --field and --path must name the same mapping as the ID, so a",
-      "mistyped or stale ID cannot remove the wrong one. delete reads the",
-      "dataset first, even with --yes, and refuses a mapping the dataset",
-      "inherits (remove it on the dataset it comes from) or one a discovery",
-      "rule manages.",
+      "delete reads the dataset first, even with --yes, and asks for",
+      "confirmation naming the mapping the ID belongs to. It refuses a mapping",
+      "the dataset inherits (remove it on the dataset it comes from) or one a",
+      "discovery rule manages.",
+      "",
+      "--tag, --field and --path are optional checks: each one given must match",
+      "the mapping, or nothing is deleted. Scripts and agents that pass --yes",
+      "should give them, because no prompt shows what the ID names. Leaving",
+      '--path out skips the path check; --path "" requires the whole field.',
       "",
       PATH_SYNTAX,
     ].join("\n"),

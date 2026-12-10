@@ -8,9 +8,8 @@ import type {
 const MAX_TAG_BYTES = 127;
 
 export const PATH_SYNTAX = [
-  "Leave --path out to tag the whole field. Inside an object or variant field,",
-  "a.b selects key b under key a. Quote a key that contains a dot:",
-  "--path '\"service.name\"'.",
+  "Inside an object or variant field, --path a.b selects key b under key a.",
+  "Quote a key that contains a dot: --path '\"service.name\"'.",
 ].join("\n");
 
 export function validateDatasetId(datasetId: string): void {
@@ -56,8 +55,20 @@ export const RULE_MANAGED_REFUSAL =
 export const SYSTEM_MANAGED_REFUSAL =
   "Observe created and manages this mapping; it cannot be removed.";
 
+export function describeMapping(row: DatasetCorrelationTagRow): string {
+  return `${row.tag} on ${row.field}, path ${displayPath(row.path)}`;
+}
+
+function describeFlag(name: string, value: string): string {
+  return `--${name} ${value === "" ? '""' : value}`;
+}
+
 /**
- * Returns why `delete` must not send the DELETE, or `undefined` when it can.
+ * Finds the row `delete` may remove, or says why it must not send the DELETE.
+ *
+ * The mapping id is opaque: the server computes it and may change its format,
+ * so the row comes from the read, never from decoding the id. Each of `tag`,
+ * `field` and `path` that is given must match that row.
  */
 export function checkDeleteRow({
   read,
@@ -70,25 +81,44 @@ export function checkDeleteRow({
   read: DatasetCorrelationTagsRead;
   datasetId: string;
   mappingId: string;
-  tag: string;
-  field: string;
-  path: string;
-}): string | undefined {
-  if (read.idsMissing) return FEATURE_NOT_ENABLED_MESSAGE;
+  tag?: string;
+  field?: string;
+  path?: string;
+}): { row: DatasetCorrelationTagRow } | { refusal: string } {
+  if (read.idsMissing) return { refusal: FEATURE_NOT_ENABLED_MESSAGE };
   const row = read.correlationTags.find((r) => r.id === mappingId);
   if (row === undefined) {
-    return `Dataset ${datasetId} has no mapping with id ${mappingId}. It may be gone already. Run list again.`;
+    // With no mappings at all, the read cannot show whether the write API is on.
+    if (read.correlationTags.length === 0) {
+      return {
+        refusal: `Dataset ${datasetId} has no correlation tags, so it has no mapping with id ${mappingId}. Check the dataset id. If the correlation tag write API is off for this customer, create and delete also fail.`,
+      };
+    }
+    return {
+      refusal: `Dataset ${datasetId} has no mapping with id ${mappingId}. It may be gone already. Run list again.`,
+    };
   }
   // An id copied from the wrong row would otherwise delete a mapping the user
   // did not mean to remove.
-  if (row.tag !== tag || row.field !== field || row.path !== path) {
-    return `Mapping ${mappingId} names tag ${row.tag} on field ${row.field}, path ${displayPath(row.path)}, not tag ${tag} on field ${field}, path ${displayPath(path)}. Nothing was deleted.`;
+  const mismatches = [
+    tag !== undefined && tag !== row.tag && describeFlag("tag", tag),
+    field !== undefined && field !== row.field && describeFlag("field", field),
+    path !== undefined && path !== row.path && describeFlag("path", path),
+  ].filter((m): m is string => m !== false);
+  if (mismatches.length > 0) {
+    return {
+      refusal: `Mapping ${mappingId} names tag ${row.tag} on field ${row.field}, path ${displayPath(row.path)}. That does not match ${mismatches.join(", ")}. Nothing was deleted.`,
+    };
   }
   if (row.inherited && row.origin !== undefined) {
-    return `Inherited from dataset ${describeOrigin(row.origin)}. ${INHERITED_REFUSAL}`;
+    return {
+      refusal: `Inherited from dataset ${describeOrigin(row.origin)}. ${INHERITED_REFUSAL}`,
+    };
   }
   if (row.discoveryRuleAlias !== undefined) {
-    return `Discovery rule "${row.discoveryRuleAlias}" ${RULE_MANAGED_REFUSAL}`;
+    return {
+      refusal: `Discovery rule "${row.discoveryRuleAlias}" ${RULE_MANAGED_REFUSAL}`,
+    };
   }
-  return undefined;
+  return { row };
 }

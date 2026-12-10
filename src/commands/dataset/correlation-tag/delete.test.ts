@@ -61,7 +61,7 @@ describe("dataset correlation-tag delete", () => {
     });
     const out = stdout.join("");
     expect(out).toContain(
-      "Removed correlation tag service.name from field attrs, path svc, on dataset 42.",
+      "Removed correlation tag service.name from field attrs, path svc, on dataset Logs/checkout (42).",
     );
     expect(out).toContain(
       "If this dataset also inherits the same mapping, it now shows as inherited.",
@@ -79,7 +79,7 @@ describe("dataset correlation-tag delete", () => {
     );
     expect(listFn.mock.calls[0]![0].datasetId).toBe("042");
     expect(deleteFn.mock.calls[0]![0].datasetId).toBe("42");
-    expect(done.stdout.join("")).toContain("on dataset 42.");
+    expect(done.stdout.join("")).toContain("on dataset Logs/checkout (42).");
 
     const refused = createMockContext();
     await remove.call(
@@ -113,25 +113,41 @@ describe("dataset correlation-tag delete", () => {
     });
   });
 
-  test("--path defaults to the whole field", async () => {
-    const { context, getExitCode } = createMockContext();
+  test("deletes by id alone, describing the mapping from the read", async () => {
+    const { context, stdout, getExitCode } = createMockContext();
     await remove.call(
       context,
-      { tag: "host.name", field: "host", yes: true },
+      { yes: true, json: true },
       "42",
       "AXsiwhole",
       depsWith(),
     );
     expect(getExitCode()).toBeUndefined();
-    expect(deleteFn).toHaveBeenCalledTimes(1);
+    expect(deleteFn.mock.calls[0]![0]).toMatchObject({
+      datasetId: "42",
+      id: "AXsiwhole",
+    });
+    expect(JSON.parse(stdout.join(""))).toEqual({
+      datasetId: "42",
+      id: "AXsiwhole",
+      tag: "host.name",
+      field: "host",
+      path: "",
+      removed: true,
+    });
   });
 
-  test("asks for confirmation, naming the mapping, and deletes on yes", async () => {
-    const { context, getExitCode } = createMockContext();
-    await remove.call(context, own, "42", "AXsiown", depsWith(true));
+  test("asks for confirmation, naming the mapping and dataset from the read", async () => {
+    const { context, stdout, getExitCode } = createMockContext();
+    await remove.call(context, {}, "42", "AXsiown", depsWith(true));
     expect(getExitCode()).toBeUndefined();
-    expect(confirmFn.mock.calls[0]![0]).toBe("service.name on attrs, path svc");
+    expect(confirmFn.mock.calls[0]![0]).toBe(
+      "service.name on attrs, path svc, on dataset Logs/checkout (42)",
+    );
     expect(deleteFn).toHaveBeenCalledTimes(1);
+    expect(stdout.join("")).toContain(
+      "Removed correlation tag service.name from field attrs, path svc, on dataset Logs/checkout (42).",
+    );
   });
 
   test("a declined confirmation deletes nothing", async () => {
@@ -167,28 +183,17 @@ describe("dataset correlation-tag delete", () => {
     expect(stderr.join("")).toContain("--json needs --yes");
   });
 
-  test("rejects a non-numeric dataset id and an empty field", async () => {
-    const badId = createMockContext();
+  test("rejects a non-numeric dataset id", async () => {
+    const { context, stderr, getExitCode } = createMockContext();
     await remove.call(
-      badId.context,
+      context,
       { ...own, yes: true },
       "logs",
       "AXsiown",
       depsWith(),
     );
-    expect(badId.getExitCode()).toBe(1);
-    expect(badId.stderr.join("")).toContain("Dataset IDs are numeric: logs");
-
-    const noField = createMockContext();
-    await remove.call(
-      noField.context,
-      { ...own, field: "", yes: true },
-      "42",
-      "AXsiown",
-      depsWith(),
-    );
-    expect(noField.getExitCode()).toBe(1);
-    expect(noField.stderr.join("")).toContain("--field is required");
+    expect(getExitCode()).toBe(1);
+    expect(stderr.join("")).toContain("Dataset IDs are numeric: logs");
     expect(listFn).not.toHaveBeenCalled();
   });
 
@@ -209,24 +214,31 @@ describe("dataset correlation-tag delete", () => {
         message: "Dataset 42 has no mapping with id AXsigone.",
       },
       {
+        name: "a dataset with no mappings",
+        read: () => readStub([]),
+        mappingId: "AXsigone",
+        flags: {},
+        message: "Dataset 42 has no correlation tags",
+      },
+      {
         name: "an id that names another mapping",
         read: () => readStub(),
         mappingId: "AXsiown",
-        flags: { ...own, tag: "host.name" },
-        message: "Nothing was deleted.",
+        flags: { tag: "host.name" },
+        message: "That does not match --tag host.name. Nothing was deleted.",
       },
       {
         name: "an inherited mapping",
         read: () => readStub(),
         mappingId: "AXsiinherited",
-        flags: { tag: "k8s.namespace", field: "namespace", path: "" },
+        flags: {},
         message: "Inherited from dataset Logs/raw (41).",
       },
       {
         name: "a mapping a discovery rule manages",
         read: () => readStub(),
         mappingId: "AXsirule",
-        flags: { tag: "cloud.region", field: "region" },
+        flags: {},
         message: 'Discovery rule "aws-region" manages this mapping',
       },
     ])("$name", async ({ read, mappingId, flags, message }) => {

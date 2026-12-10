@@ -98,17 +98,22 @@ describe("dataset correlation-tag CLI integration", () => {
           inherited: false,
         });
 
+        // A check flag that does not match the mapping stops the delete.
         const mismatch = await fixture.runCli`
-          observe dataset correlation-tag delete ${dataset.id} ${created.id} --tag ${`${tag}.other`} --field ${field} --yes --json
+          observe dataset correlation-tag delete ${dataset.id} ${created.id} --tag ${`${tag}.other`} --yes --json
         `;
         expect(mismatch.exitCode).toBe(1);
         expect(mismatch.stderr).toContain("Nothing was deleted.");
 
+        // The id alone is enough; the result names the mapping from the read.
         const deleteResult = await fixture.runCli`
-          observe dataset correlation-tag delete ${dataset.id} ${created.id} --tag ${tag} --field ${field} --yes --json
+          observe dataset correlation-tag delete ${dataset.id} ${created.id} --yes --json
         `;
         expect(parseJsonOutput(deleteResult)).toMatchObject({
           id: created.id,
+          tag,
+          field,
+          path: "",
           removed: true,
         });
 

@@ -155,6 +155,7 @@ export const createCommand = defineCommand({
       "POST /v1/datasets/{datasetId}/correlation-tags. Datasets downstream of",
       "this one inherit the mapping.",
       "",
+      "Leave --path out to tag the whole field.",
       PATH_SYNTAX,
       "",
       "If this dataset already inherits the same tag, field and path, create",
