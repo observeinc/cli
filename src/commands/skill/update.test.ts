@@ -1,10 +1,19 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import { SkillVisibility, type SkillResource } from "../../rest/generated";
-import type { BundledRepo } from "../../lib/skills/bundled-repo";
+import {
+  readBundledSkillFiles,
+  type BundledRepo,
+} from "../../lib/skills/bundled-repo";
 import type { Agent } from "../../lib/skills/agents";
 import type { InstallResult } from "../../lib/skills/install-target";
 import { updateSkills } from "./update";
+import {
+  BETA_SKILL,
+  GA_SKILL,
+  createSkillBranches,
+  skillMd,
+} from "./skill-branches.fixture";
 
 const HOME = "/fake/home";
 const CWD = "/fake/repo";
@@ -235,5 +244,65 @@ describe("skill update — best effort", () => {
     expect(stdout.join("")).toContain(
       "Could not install skills: Skill not installed: missing-skill",
     );
+  });
+});
+
+describe("skill update — beta skills", () => {
+  let branches: ReturnType<typeof createSkillBranches>;
+  let branchDeps: typeof deps;
+  beforeEach(() => {
+    branches = createSkillBranches();
+    branchDeps = {
+      ...deps,
+      getBundledRepo: branches.getBundledRepo,
+      readBundledSkillFiles,
+    };
+    // Installing writes the files back to the fake disk, so a second run sees
+    // what the first one installed.
+    installSkillFn.mockImplementation(({ name, files }) => {
+      installedDirs.set(name, files);
+      return { installed: [], skipped: [] };
+    });
+  });
+  afterEach(() => branches.cleanup());
+
+  const skillFiles = (text: string) =>
+    new Map([["SKILL.md", new TextEncoder().encode(text)]]);
+  const installedSkillMd = (name: string) =>
+    new TextDecoder().decode(installedDirs.get(name)?.get("SKILL.md"));
+
+  test("refreshes an installed beta skill from the beta branch", async () => {
+    const v2 = skillMd(BETA_SKILL, { beta: true, body: "v2" });
+    branches.writeSkill("beta", BETA_SKILL, v2);
+    installedDirs = new Map([
+      [GA_SKILL, skillFiles(skillMd(GA_SKILL))],
+      [BETA_SKILL, skillFiles(skillMd(BETA_SKILL, { beta: true }))],
+    ]);
+
+    const { context, stdout } = createMockContext();
+    await updateSkills(context, {}, [], branchDeps);
+
+    expect(branches.branchesRead).toEqual(["beta"]);
+    expect(stdout.join("")).toContain(`Updated 1 skill: ${BETA_SKILL}.`);
+    expect(installedSkillMd(BETA_SKILL)).toBe(v2);
+  });
+
+  test("moves a promoted skill to main after one update", async () => {
+    // Promotion: the skill is on main, and its beta copy has lost the marker.
+    const ga = skillMd(BETA_SKILL);
+    branches.writeSkill("beta", BETA_SKILL, ga);
+    branches.writeSkill("main", BETA_SKILL, ga);
+    installedDirs = new Map([
+      [BETA_SKILL, skillFiles(skillMd(BETA_SKILL, { beta: true }))],
+    ]);
+
+    const first = createMockContext();
+    await updateSkills(first.context, {}, [], branchDeps);
+    const second = createMockContext();
+    await updateSkills(second.context, {}, [], branchDeps);
+
+    expect(branches.branchesRead).toEqual(["beta", "main"]);
+    expect(installedSkillMd(BETA_SKILL)).toBe(ga);
+    expect(second.stdout.join("")).toContain("All skills are up to date.");
   });
 });

@@ -22,7 +22,16 @@ import {
   SkillVisibility,
   type SkillResource,
 } from "../../rest/generated";
-import type { BundledRepo } from "../../lib/skills/bundled-repo";
+import {
+  listBundledCatalog,
+  readBundledSkillFiles,
+  type BundledRepo,
+} from "../../lib/skills/bundled-repo";
+import {
+  BETA_SKILL,
+  GA_SKILL,
+  createSkillBranches,
+} from "./skill-branches.fixture";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
 const listSkillsModulePath = resolve(repoRoot, "src/rest/skill/list-skills.ts");
@@ -390,4 +399,31 @@ describe("skill list — user-defined INSTALLED column", () => {
     const payload = JSON.parse(stdout.join("")) as { installed: string }[];
     expect(payload[0]!.installed).toBe("yes");
   });
+});
+
+describe("skill list — beta skills", () => {
+  let branches: ReturnType<typeof createSkillBranches>;
+  let branchDeps: typeof deps;
+  beforeEach(() => {
+    branches = createSkillBranches();
+    branchDeps = {
+      ...deps,
+      getBundledRepo: branches.getBundledRepo,
+      listBundledCatalog,
+      readBundledSkillFiles,
+    };
+  });
+  afterEach(() => branches.cleanup());
+
+  test.each([[{}], [{ match: "skill" }]])(
+    "omits beta skills (flags %p)",
+    async (flags) => {
+      const { context, stdout } = createMockContext();
+      await list.call(context, { ...flags, json: true }, branchDeps);
+
+      const payload = JSON.parse(stdout.join("")) as { name: string }[];
+      expect(payload.map((s) => s.name)).toEqual([GA_SKILL]);
+      expect(stdout.join("")).not.toContain(BETA_SKILL);
+    },
+  );
 });

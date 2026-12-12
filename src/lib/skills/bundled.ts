@@ -12,7 +12,7 @@
  * pattern.
  */
 import { parseSkillMarkdown, type ParsedSkill } from "./parse";
-import { GITHUB_SKILLS_RAW_BASE } from "../constants";
+import { githubSkillsRawBase, type SkillsBranch } from "../constants";
 
 // A bundled skill's name is also its `skills/<name>/` directory name. Restrict
 // the charset so a name is safe to interpolate into a fetch URL or a local
@@ -31,7 +31,7 @@ const SKILL_PATH_PATTERN = /^[A-Za-z0-9._/-]+$/;
  */
 export async function fetchBundledSkill(
   name: string,
-  opts: { signal?: AbortSignal } = {},
+  opts: { branch?: SkillsBranch; signal?: AbortSignal } = {},
 ): Promise<ParsedSkill | null> {
   if (!SKILL_NAME_PATTERN.test(name)) {
     throw new Error(
@@ -39,7 +39,7 @@ export async function fetchBundledSkill(
     );
   }
 
-  const response = await fetch(`${GITHUB_SKILLS_RAW_BASE}/${name}/SKILL.md`, {
+  const response = await fetch(`${rawBase(opts)}/${name}/SKILL.md`, {
     signal: opts.signal,
   });
 
@@ -64,7 +64,7 @@ export async function fetchBundledSkill(
 export async function fetchBundledSkillPath(
   name: string,
   relPath: string,
-  opts: { signal?: AbortSignal } = {},
+  opts: { branch?: SkillsBranch; signal?: AbortSignal } = {},
 ): Promise<string | null> {
   if (!SKILL_NAME_PATTERN.test(name)) {
     throw new Error(
@@ -79,7 +79,7 @@ export async function fetchBundledSkillPath(
     throw new Error(`Invalid skill path: ${relPath}`);
   }
 
-  const response = await fetch(`${GITHUB_SKILLS_RAW_BASE}/${name}/${relPath}`, {
+  const response = await fetch(`${rawBase(opts)}/${name}/${relPath}`, {
     signal: opts.signal,
   });
 
@@ -93,4 +93,8 @@ export async function fetchBundledSkillPath(
   }
 
   return await response.text();
+}
+
+function rawBase(opts: { branch?: SkillsBranch }) {
+  return githubSkillsRawBase(opts.branch ?? "main");
 }

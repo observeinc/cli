@@ -14,6 +14,7 @@ import {
 } from "../../lib/skills/install-target";
 import { detectAgents } from "../../lib/skills/agents";
 import { skillManifestHash } from "../../lib/skills/hash";
+import { isBetaSkill, parseSkillMarkdown } from "../../lib/skills/parse";
 import { loadConfig } from "../../lib/config";
 import { listSkills } from "../../rest/skill/list-skills";
 import { formatApiError } from "../../lib/format-error";
@@ -107,12 +108,24 @@ export async function updateSkills(
       }
     }
 
+    // Each installed skill's files are read at most once: the bundled path
+    // reads them up front to pick the branch, and tryUpdate hashes them.
+    const installedFilesCache = new Map<string, Map<string, Uint8Array>>();
+    const readInstalled = (dirName: string) => {
+      let files = installedFilesCache.get(dirName);
+      if (!files) {
+        files = readInstalledImpl(join(canonicalRoot, dirName));
+        installedFilesCache.set(dirName, files);
+      }
+      return files;
+    };
+
     // Compares on-disk files against currentFiles; installs and returns true if outdated.
     function tryUpdate(
       dirName: string,
       currentFiles: Map<string, Uint8Array>,
     ): boolean {
-      const installedFiles = readInstalledImpl(join(canonicalRoot, dirName));
+      const installedFiles = readInstalled(dirName);
       if (skillManifestHash(installedFiles) === skillManifestHash(currentFiles))
         return false;
       const result = installSkillImpl({
@@ -159,8 +172,25 @@ export async function updateSkills(
       }
       report(updated);
     } else {
+      // Read `beta` when any skill in scope is an installed Beta skill: `beta`
+      // is a superset of `main`, so GA skills update from it too. A promoted
+      // skill's `beta` copy has no marker, so once it is updated, later runs
+      // read `main` again.
+      // An unreadable directory counts as unmarked, so it fails the run only
+      // when it is in the catalog and tryUpdate reads it, as before.
+      const inScope = named ? requested : [...installedNames];
+      const anyBeta = inScope.some((dirName) => {
+        try {
+          return hasBetaMarker(readInstalled(dirName));
+        } catch {
+          return false;
+        }
+      });
+
       // Fetch the upstream repo manifest once, then check each installed skill against it.
-      const repo = await getBundledRepoImpl();
+      const repo = await getBundledRepoImpl({
+        branch: anyBeta ? "beta" : "main",
+      });
 
       if (named) {
         // Named: look up each in the bundled catalog, compare hashes.
@@ -186,6 +216,17 @@ export async function updateSkills(
     }
   } catch (error) {
     fail(await formatApiError(error));
+  }
+}
+
+/** Whether an installed skill's SKILL.md carries the Beta marker. */
+function hasBetaMarker(files: Map<string, Uint8Array>): boolean {
+  const skillMd = files.get("SKILL.md");
+  if (!skillMd) return false;
+  try {
+    return isBetaSkill(parseSkillMarkdown(new TextDecoder().decode(skillMd)));
+  } catch {
+    return false;
   }
 }
 

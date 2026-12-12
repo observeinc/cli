@@ -30,6 +30,7 @@ interface InstallSkillFlags {
   userDefined?: boolean;
   all?: boolean;
   project?: boolean;
+  allowBeta?: boolean;
 }
 
 /** A skill resolved to the directory name and file set that get installed. */
@@ -98,6 +99,7 @@ export async function installSkills(
   const all = flags.all === true;
   const project = flags.project === true;
   const userDefined = flags.userDefined === true;
+  const allowBeta = flags.allowBeta === true;
   const bestEffort = deps.bestEffort === true;
   const paths: PathContext = { home, cwd, project };
 
@@ -110,6 +112,15 @@ export async function installSkills(
   // picker for this case is a later step; here it is simply an error.
   if (requested.length === 0 && !all) {
     fail("no skill name given (pass a name, or --all)");
+    return;
+  }
+
+  // Beta skills are installed only by name, so --all never pulls them in, and
+  // user-defined skills have no beta branch.
+  if (allowBeta && (all || userDefined)) {
+    fail(
+      `--allow-beta cannot be used with ${all ? "--all" : "--user-defined"}`,
+    );
     return;
   }
 
@@ -127,6 +138,7 @@ export async function installSkills(
       : await resolveBundled({
           names: requested,
           all,
+          allowBeta,
           getBundledRepoImpl,
           listBundledCatalogImpl,
           readBundledSkillFilesImpl,
@@ -164,17 +176,21 @@ export async function installSkills(
 async function resolveBundled({
   names,
   all,
+  allowBeta,
   getBundledRepoImpl,
   listBundledCatalogImpl,
   readBundledSkillFilesImpl,
 }: {
   names: string[];
   all: boolean;
+  allowBeta: boolean;
   getBundledRepoImpl: typeof getBundledRepo;
   listBundledCatalogImpl: typeof listBundledCatalog;
   readBundledSkillFilesImpl: typeof readBundledSkillFiles;
 }): Promise<ResolveResult> {
-  const repo = await getBundledRepoImpl();
+  const repo = await getBundledRepoImpl({
+    branch: allowBeta ? "beta" : "main",
+  });
 
   if (all) {
     // Skip any catalog entry that resolves to no files (e.g. a frontmatter name
@@ -331,6 +347,13 @@ export const installCommand = defineCommand({
         brief:
           "Install repo-local (./.agents/skills and per-agent project dirs) instead of globally",
         optional: true,
+      },
+      allowBeta: {
+        kind: "boolean",
+        brief:
+          "Include beta skills. These are still being refined and may not work as expected.",
+        optional: true,
+        hidden: true,
       },
     },
     aliases: {},
