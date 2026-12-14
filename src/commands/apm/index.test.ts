@@ -8,6 +8,7 @@ import { environmentsCommand } from "./environments";
 import { invocationGraphCommand } from "./invocation-graph";
 import { serviceAlertCommand } from "./service-alert";
 import { serviceHealthCommand } from "./service-health";
+import { serviceMonitorCommand } from "./service-monitor";
 import { servicesCommand } from "./services";
 
 const BIN = join(import.meta.dir, "../../bin.ts");
@@ -64,6 +65,7 @@ describe("apm routes", () => {
   test("the service-monitoring commands are experimental inside a visible group", () => {
     expect(isExperimental(serviceHealthCommand)).toBe(true);
     expect(isExperimental(serviceAlertCommand)).toBe(true);
+    expect(isExperimental(serviceMonitorCommand)).toBe(true);
     expect(isExperimental(apmRoutes)).toBe(false);
   });
 });

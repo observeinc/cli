@@ -4,6 +4,7 @@ import { environmentsCommand } from "./environments";
 import { invocationGraphCommand } from "./invocation-graph";
 import { serviceAlertCommand } from "./service-alert";
 import { serviceHealthCommand } from "./service-health";
+import { serviceMonitorCommand } from "./service-monitor";
 
 const serviceRoutes = defineRoutes({
   routes: {
@@ -41,12 +42,22 @@ const serviceAlertRoutes = defineRoutes({
   },
 });
 
+const serviceMonitorRoutes = defineRoutes({
+  routes: {
+    list: serviceMonitorCommand,
+  },
+  docs: {
+    brief: "Explore the monitors bound to an APM service",
+  },
+});
+
 export const apmRoutes = defineRoutes({
   routes: {
     service: serviceRoutes,
     environment: environmentRoutes,
     "service-health": serviceHealthRoutes,
     "service-alert": serviceAlertRoutes,
+    "service-monitor": serviceMonitorRoutes,
     "invocation-graph": invocationGraphCommand,
   },
   docs: {
