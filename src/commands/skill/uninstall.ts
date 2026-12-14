@@ -1,11 +1,15 @@
 import { defineCommand } from "../../lib/stricli-wrappers";
 import { homedir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { LocalContext } from "../../context";
 import { detectAgents } from "../../lib/skills/agents";
 import { SKILL_NAME_PATTERN } from "../../lib/skills/bundled";
-import { listInstalledSkillNames } from "../../lib/skills/installed-files";
-import { uninstallSkill } from "../../lib/skills/install-target";
+import { MANDATORY_SKILLS } from "../../lib/constants";
+import {
+  uninstallSkill,
+  type SkippedTarget,
+} from "../../lib/skills/install-target";
 import { formatApiError } from "../../lib/format-error";
 import { displayPath, warnSkippedTargets, type PathContext } from "./report";
 
@@ -16,7 +20,7 @@ interface UninstallSkillFlags {
 export interface UninstallSkillDeps {
   detectAgents?: typeof detectAgents;
   uninstallSkill?: typeof uninstallSkill;
-  listInstalledSkillNames?: (canonicalRoot: string) => string[];
+  isInstalled?: (canonicalDir: string) => boolean;
   home?: string;
   cwd?: string;
 }
@@ -38,7 +42,7 @@ export async function uninstallSkills(
   const {
     detectAgents: detectAgentsImpl = detectAgents,
     uninstallSkill: uninstallSkillImpl = uninstallSkill,
-    listInstalledSkillNames: listInstalledNamesImpl = listInstalledSkillNames,
+    isInstalled = existsSync,
   } = deps;
   const { process, writer } = ctx;
   const home = deps.home ?? homedir();
@@ -66,10 +70,11 @@ export async function uninstallSkills(
 
   try {
     const canonicalRoot = join(project ? cwd : home, ".agents", "skills");
-    const installed = new Set(listInstalledNamesImpl(canonicalRoot));
 
     // Fail fast on any name that isn't installed rather than a partial removal.
-    const notInstalled = requested.filter((n) => !installed.has(n));
+    const notInstalled = requested.filter(
+      (n) => !isInstalled(join(canonicalRoot, n)),
+    );
     if (notInstalled.length > 0) {
       const s = notInstalled.length === 1 ? "" : "s";
       fail(`Skill${s} not installed: ${notInstalled.join(", ")}`);
@@ -77,18 +82,26 @@ export async function uninstallSkills(
     }
 
     const agents = detectAgentsImpl(paths);
+    const done: string[] = [];
+    const incomplete: string[] = [];
+    const failed: string[] = [];
     const kept: string[] = [];
-    const skipped = [];
+    const skipped: SkippedTarget[] = [];
     for (const name of requested) {
-      const result = uninstallSkillImpl({ name, project, agents, home, cwd });
-      kept.push(...result.kept);
-      skipped.push(...result.skipped);
+      try {
+        const result = uninstallSkillImpl({ name, project, agents, home, cwd });
+        kept.push(...result.kept);
+        skipped.push(...result.skipped);
+        (result.canonicalRemoved ? done : incomplete).push(name);
+      } catch (error) {
+        failed.push(`${name} (${await formatApiError(error)})`);
+      }
     }
 
-    const noun = requested.length === 1 ? "skill" : "skills";
-    writer.write(
-      `Uninstalled ${requested.length} ${noun}: ${requested.join(", ")}.`,
-    );
+    if (done.length > 0) {
+      const noun = done.length === 1 ? "skill" : "skills";
+      writer.write(`Uninstalled ${done.length} ${noun}: ${done.join(", ")}.`);
+    }
     if (kept.length > 0) {
       writer.warn(
         `Left ${kept.length} agent ${kept.length === 1 ? "copy" : "copies"} that ` +
@@ -97,6 +110,22 @@ export async function uninstallSkills(
       );
     }
     warnSkippedTargets(writer, skipped, paths);
+
+    const mandatory = done.filter((n) =>
+      (MANDATORY_SKILLS as readonly string[]).includes(n),
+    );
+    if (mandatory.length > 0) {
+      writer.warn(
+        `${mandatory.join(", ")} will be reinstalled by 'observe cli upgrade'.`,
+      );
+    }
+    if (incomplete.length > 0) {
+      fail(
+        `${incomplete.join(", ")} not fully removed: some agent directories ` +
+          `could not be cleaned, so the skill was kept. Fix permissions and re-run.`,
+      );
+    }
+    if (failed.length > 0) fail(failed.join("; "));
   } catch (error) {
     fail(await formatApiError(error));
   }

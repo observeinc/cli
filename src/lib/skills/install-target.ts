@@ -149,6 +149,11 @@ export function installSkill({
 export interface UninstallResult {
   /** Every path removed, canonical first. */
   removed: string[];
+  /**
+   * Whether the canonical copy was removed. It is kept when an agent target
+   * failed to be removed, so a re-run can still find and finish the skill.
+   */
+  canonicalRemoved: boolean;
   /** Agent targets left alone because they are not this skill's install. */
   kept: string[];
   /** Agent targets that could not be removed, and why. */
@@ -161,7 +166,8 @@ export interface UninstallResult {
  * An agent target is removed only when it is a symlink to the canonical copy or
  * a copy with identical contents. Anything else (a skill the user put there
  * under the same name) is kept. Like install, per-agent failures are reported
- * as skipped and only the canonical removal is fatal.
+ * as skipped, and the canonical copy is then kept so the skill stays
+ * discoverable for a retry.
  */
 export function uninstallSkill({
   name,
@@ -229,12 +235,14 @@ export function uninstallSkill({
     }
   }
 
-  if (canonicalFiles) {
+  let canonicalRemoved = false;
+  if (canonicalFiles && skipped.length === 0) {
     rmSync(canonicalDir, { recursive: true, force: true });
     removed.unshift(canonicalDir);
+    canonicalRemoved = true;
   }
 
-  return { removed, kept, skipped };
+  return { removed, canonicalRemoved, kept, skipped };
 }
 
 function isOurInstall({
@@ -257,10 +265,16 @@ function isOurInstall({
     }
   }
   if (!canonicalFiles) return false;
-  return (
-    skillManifestHash(readInstalledSkillFiles(targetDir)) ===
-    skillManifestHash(canonicalFiles)
-  );
+  // A plain file or unreadable directory is not our install: keep it.
+  try {
+    if (!lstatSync(targetDir).isDirectory()) return false;
+    return (
+      skillManifestHash(readInstalledSkillFiles(targetDir)) ===
+      skillManifestHash(canonicalFiles)
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**

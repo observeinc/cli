@@ -344,6 +344,32 @@ describe("uninstallSkill", () => {
     expect(readFileSync(join(target, "SKILL.md"), "utf-8")).toBe("mine");
   });
 
+  test("keeps a plain file at an agent target", () => {
+    installSkill({ name: "demo", files: FILES, agents, home });
+    const target = join(home, ".claude", "skills", "demo");
+    rmSync(target, { recursive: true });
+    writeFileSync(target, "mine");
+
+    const result = uninstallSkill({ name: "demo", agents, home });
+    expect(result.kept).toEqual([target]);
+    expect(result.skipped).toEqual([]);
+    expect(result.canonicalRemoved).toBe(true);
+  });
+
+  test("keeps the canonical copy when an agent target cannot be removed", () => {
+    installSkill({ name: "demo", files: FILES, agents, home });
+    // Removing a symlink needs write access to its parent directory.
+    chmodSync(join(home, ".claude", "skills"), 0o555);
+    try {
+      const result = uninstallSkill({ name: "demo", agents, home });
+      expect(result.canonicalRemoved).toBe(false);
+      expect(result.skipped).toHaveLength(1);
+      expect(existsSync(join(home, ".agents", "skills", "demo"))).toBe(true);
+    } finally {
+      chmodSync(join(home, ".claude", "skills"), 0o755);
+    }
+  });
+
   test("rejects an unsafe name", () => {
     expect(() => uninstallSkill({ name: "../x", agents, home })).toThrow(
       "Invalid skill name",

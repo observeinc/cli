@@ -25,7 +25,7 @@ const uninstallSkillFn = mock(
 const deps = () => ({
   detectAgents: detectAgentsFn,
   uninstallSkill: uninstallSkillFn,
-  listInstalledSkillNames: () => installed,
+  isInstalled: (dir: string) => installed.some((n) => dir.endsWith(`/${n}`)),
   home: HOME,
   cwd: CWD,
 });
@@ -34,7 +34,12 @@ beforeEach(() => {
   detectAgentsFn.mockClear();
   uninstallSkillFn.mockClear();
   installed = ["observe-cli", "generate-opal"];
-  result = { removed: [`${HOME}/.agents/skills/x`], kept: [], skipped: [] };
+  result = {
+    removed: [`${HOME}/.agents/skills/x`],
+    canonicalRemoved: true,
+    kept: [],
+    skipped: [],
+  };
 });
 
 suppressAnsiColor();
@@ -87,11 +92,55 @@ describe("skill uninstall", () => {
   test("warns about agent copies it left alone", async () => {
     result = {
       removed: [],
+      canonicalRemoved: true,
       kept: [`${HOME}/.claude/skills/observe-cli`],
       skipped: [],
     };
     const { context, stdout } = createMockContext();
     await uninstallSkills(context, {}, ["observe-cli"], deps());
     expect(stdout.join("")).toContain("~/.claude/skills/observe-cli");
+  });
+
+  test("exits non-zero and does not report removal when an agent dir was skipped", async () => {
+    result = {
+      removed: [],
+      canonicalRemoved: false,
+      kept: [],
+      skipped: [
+        { path: `${HOME}/.claude/skills/observe-cli`, reason: "EACCES" },
+      ],
+    };
+    const { context, stdout, stderr, getExitCode } = createMockContext();
+    await uninstallSkills(context, {}, ["observe-cli"], deps());
+
+    expect(getExitCode()).toBe(1);
+    expect(stdout.join("")).not.toContain("Uninstalled");
+    expect(stderr.join("")).toContain("observe-cli not fully removed");
+  });
+
+  test("keeps going when one skill throws and reports it", async () => {
+    uninstallSkillFn.mockImplementationOnce(() => {
+      throw new Error("boom");
+    });
+    const { context, stdout, stderr, getExitCode } = createMockContext();
+    await uninstallSkills(
+      context,
+      {},
+      ["observe-cli", "generate-opal"],
+      deps(),
+    );
+
+    expect(uninstallSkillFn).toHaveBeenCalledTimes(2);
+    expect(getExitCode()).toBe(1);
+    expect(stdout.join("")).toContain("Uninstalled 1 skill: generate-opal.");
+    expect(stderr.join("")).toContain("observe-cli (boom)");
+  });
+
+  test("warns that upgrade reinstalls mandatory skills", async () => {
+    const { context, stdout } = createMockContext();
+    await uninstallSkills(context, {}, ["observe-cli"], deps());
+    expect(stdout.join("")).toContain(
+      "observe-cli will be reinstalled by 'observe cli upgrade'",
+    );
   });
 });
