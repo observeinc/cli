@@ -2,6 +2,9 @@ import { defineCommand } from "../../lib/stricli-wrappers";
 import type { LocalContext } from "../../context";
 import { createWriter } from "../../lib/writer";
 import { detectShell, removeObserveBlocks } from "../../lib/shell";
+import { loadState } from "../../lib/state";
+import { existsSync, unlinkSync } from "node:fs";
+import { basename } from "node:path";
 
 interface UninstallFlags {
   quiet?: boolean;
@@ -10,6 +13,14 @@ interface UninstallFlags {
 export interface UninstallDeps {
   detectShell?: typeof detectShell;
   removeObserveBlocks?: typeof removeObserveBlocks;
+  loadState?: typeof loadState;
+  removeFile?: (path: string) => void;
+  fileExists?: (path: string) => boolean;
+}
+
+function isPermissionError(err: unknown) {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EACCES" || code === "EPERM";
 }
 
 export async function uninstall(
@@ -20,6 +31,9 @@ export async function uninstall(
   const {
     detectShell: detectShellImpl = detectShell,
     removeObserveBlocks: removeObserveBlocksImpl = removeObserveBlocks,
+    loadState: loadStateImpl = loadState,
+    removeFile = unlinkSync,
+    fileExists = existsSync,
   } = deps;
   const { process } = this;
   const writer = flags.quiet
@@ -46,6 +60,29 @@ export async function uninstall(
     writer.info("No shell config file found — nothing to remove");
   }
 
+  // Only remove files actually named `observe`, so running from source
+  // (execPath is `bun`/`node`) never deletes the runtime.
+  const binaries = new Set(
+    [loadStateImpl().installPath, process.execPath].filter(
+      (p): p is string =>
+        !!p && /^observe(\.exe)?$/i.test(basename(p)) && fileExists(p),
+    ),
+  );
+  for (const binary of binaries) {
+    try {
+      removeFile(binary);
+      writer.success(`Removed ${binary}`);
+    } catch (err) {
+      if (isPermissionError(err)) {
+        throw new Error(
+          `Cannot remove ${binary}: permission denied.\n` +
+            `Re-run with sudo:  sudo observe cli uninstall`,
+        );
+      }
+      throw err;
+    }
+  }
+
   writer.success("Uninstall complete.");
 }
 
@@ -61,10 +98,11 @@ export const uninstallCommand = defineCommand({
     },
   },
   docs: {
-    brief: "Remove shell integration for the Observe CLI",
+    brief: "Remove the Observe CLI binary and shell integration",
     fullDescription:
-      "Removes shell integration previously set up by 'observe cli install':\n\n" +
-      "- Removes PATH entries from shell config\n\n" +
+      "Removes what 'observe cli install' set up:\n\n" +
+      "- Removes PATH entries from shell config\n" +
+      "- Deletes the observe binary (may require sudo, e.g. in /usr/local/bin)\n\n" +
       "Examples:\n" +
       "  observe cli uninstall          # Remove all shell integration\n" +
       "  observe cli uninstall --quiet  # Silent mode",

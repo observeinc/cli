@@ -14,14 +14,23 @@ const detectShellFn = mock(
 );
 const removeObserveBlocksFn = mock((_configFile: string) => removedCount);
 
+const removeFileFn = mock((_path: string) => {});
+let installPath: string | undefined;
+
 const deps: UninstallDeps = {
   detectShell: detectShellFn,
   removeObserveBlocks: removeObserveBlocksFn,
+  loadState: () => ({ installPath }),
+  removeFile: removeFileFn,
+  fileExists: () => true,
 };
 
 beforeEach(() => {
   detectShellFn.mockClear();
   removeObserveBlocksFn.mockClear();
+  removeFileFn.mockClear();
+  removeFileFn.mockImplementation(() => {});
+  installPath = "/usr/local/bin/observe";
   shellInfo = {
     type: "bash",
     configFile: "/home/user/.bashrc",
@@ -67,5 +76,30 @@ describe("cli uninstall", () => {
 
     expect(removeObserveBlocksFn).toHaveBeenCalledTimes(1);
     expect(stdout.join("")).toBe("");
+  });
+
+  test("deletes the installed binary", async () => {
+    const { context, stdout } = createMockContext();
+    await uninstall.call(context, {}, deps);
+
+    expect(removeFileFn).toHaveBeenCalledWith("/usr/local/bin/observe");
+    expect(stdout.join("")).toContain("Removed /usr/local/bin/observe");
+  });
+
+  test("never deletes a non-observe executable (running from source)", async () => {
+    installPath = undefined;
+    const { context } = createMockContext({ execPath: "/usr/local/bin/bun" });
+    await uninstall.call(context, {}, deps);
+    expect(removeFileFn).not.toHaveBeenCalled();
+  });
+
+  test("suggests sudo when the binary cannot be removed", async () => {
+    removeFileFn.mockImplementation(() => {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    });
+    const { context } = createMockContext();
+    await expect(uninstall.call(context, {}, deps)).rejects.toThrow(
+      "sudo observe cli uninstall",
+    );
   });
 });
