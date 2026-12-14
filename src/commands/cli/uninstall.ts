@@ -62,11 +62,15 @@ export async function uninstall(
 
   // Only remove files actually named `observe`, so running from source
   // (execPath is `bun`/`node`) never deletes the runtime.
-  const binaries = new Set(
-    [loadStateImpl().installPath, process.execPath].filter(
-      (p): p is string =>
-        !!p && /^observe(\.exe)?$/i.test(basename(p)) && fileExists(p),
+  const candidates = [
+    ...new Set(
+      [loadStateImpl().installPath, process.execPath].filter(
+        (p): p is string => !!p,
+      ),
     ),
+  ];
+  const binaries = candidates.filter(
+    (p) => /^observe(\.exe)?$/i.test(basename(p)) && fileExists(p),
   );
   for (const binary of binaries) {
     try {
@@ -77,10 +81,23 @@ export async function uninstall(
         throw new Error(
           `Cannot remove ${binary}: permission denied.\n` +
             `Re-run with sudo:  sudo observe cli uninstall`,
+          { cause: err },
         );
       }
       throw err;
     }
+  }
+
+  if (binaries.length === 0) {
+    // Nothing was deleted, so `observe` may still be on the PATH (e.g. a
+    // release asset such as `observe-darwin-arm64` run directly).
+    writer.warn(
+      candidates.length > 0
+        ? `No observe binary was removed (not named "observe" or not found): ${candidates.join(", ")}.\n` +
+            "  Delete the binary manually if `observe` still runs."
+        : "No observe binary was removed (install location unknown).",
+    );
+    return;
   }
 
   writer.success("Uninstall complete.");

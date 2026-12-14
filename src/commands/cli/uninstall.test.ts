@@ -14,7 +14,7 @@ const detectShellFn = mock(
 );
 const removeObserveBlocksFn = mock((_configFile: string) => removedCount);
 
-const removeFileFn = mock((_path: string) => {});
+const removeFileFn = mock((_path: string) => undefined);
 let installPath: string | undefined;
 
 const deps: UninstallDeps = {
@@ -29,7 +29,7 @@ beforeEach(() => {
   detectShellFn.mockClear();
   removeObserveBlocksFn.mockClear();
   removeFileFn.mockClear();
-  removeFileFn.mockImplementation(() => {});
+  removeFileFn.mockImplementation(() => undefined);
   installPath = "/usr/local/bin/observe";
   shellInfo = {
     type: "bash",
@@ -98,8 +98,24 @@ describe("cli uninstall", () => {
       throw Object.assign(new Error("denied"), { code: "EACCES" });
     });
     const { context } = createMockContext();
-    await expect(uninstall.call(context, {}, deps)).rejects.toThrow(
-      "sudo observe cli uninstall",
-    );
+    let message = "";
+    try {
+      await uninstall.call(context, {}, deps);
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err);
+    }
+    expect(message).toContain("sudo observe cli uninstall");
+  });
+
+  test("warns instead of claiming success when no binary was removed", async () => {
+    installPath = "/tmp/observe-darwin-arm64";
+    const { context, stdout } = createMockContext();
+    await uninstall.call(context, {}, deps);
+
+    expect(removeFileFn).not.toHaveBeenCalled();
+    const out = stdout.join("");
+    expect(out).toContain("No observe binary was removed");
+    expect(out).toContain("/tmp/observe-darwin-arm64");
+    expect(out).not.toContain("Uninstall complete.");
   });
 });
