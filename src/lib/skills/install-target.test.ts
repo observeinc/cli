@@ -7,6 +7,7 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { detectAgents, type Agent } from "./agents";
@@ -14,6 +15,7 @@ import {
   installSkill,
   slugifyLabel,
   synthesizeUserSkill,
+  uninstallSkill,
 } from "./install-target";
 import { parseSkillMarkdown } from "./parse";
 import { SkillVisibility, type SkillResource } from "../../rest/generated";
@@ -287,6 +289,64 @@ describe("synthesizeUserSkill", () => {
     // rmSync at the skills root — this must fail loudly instead.
     expect(() => synthesizeUserSkill(stub("日本語 🎉"))).toThrow(
       "Cannot derive a skill directory name",
+    );
+  });
+});
+
+describe("uninstallSkill", () => {
+  let home: string;
+  let agents: Agent[];
+
+  beforeEach(() => {
+    home = tmp("uninstall");
+    mkdirSync(join(home, ".claude", "skills"), { recursive: true });
+    agents = detectAgents({ home });
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  test("removes the canonical copy and agent symlinks", () => {
+    installSkill({ name: "demo", files: FILES, agents, home });
+    const result = uninstallSkill({ name: "demo", agents, home });
+
+    expect(existsSync(join(home, ".agents", "skills", "demo"))).toBe(false);
+    expect(
+      lstatSync(join(home, ".claude", "skills", "demo"), {
+        throwIfNoEntry: false,
+      }),
+    ).toBeUndefined();
+    expect(result.removed).toHaveLength(2);
+    expect(result.kept).toEqual([]);
+  });
+
+  test("removes an agent copy identical to the canonical skill", () => {
+    installSkill({
+      name: "demo",
+      files: FILES,
+      agents,
+      home,
+      symlink: () => {
+        throw Object.assign(new Error("nope"), { code: "EPERM" });
+      },
+    });
+    uninstallSkill({ name: "demo", agents, home });
+    expect(existsSync(join(home, ".claude", "skills", "demo"))).toBe(false);
+  });
+
+  test("keeps an agent dir that differs from the installed skill", () => {
+    installSkill({ name: "demo", files: FILES, agents, home });
+    const target = join(home, ".claude", "skills", "demo");
+    rmSync(target, { recursive: true });
+    mkdirSync(target);
+    writeFileSync(join(target, "SKILL.md"), "mine");
+
+    const result = uninstallSkill({ name: "demo", agents, home });
+    expect(result.kept).toEqual([target]);
+    expect(readFileSync(join(target, "SKILL.md"), "utf-8")).toBe("mine");
+  });
+
+  test("rejects an unsafe name", () => {
+    expect(() => uninstallSkill({ name: "../x", agents, home })).toThrow(
+      "Invalid skill name",
     );
   });
 });

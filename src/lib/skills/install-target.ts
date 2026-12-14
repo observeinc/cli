@@ -18,13 +18,23 @@
  * Filesystem access uses `node:fs` directly; only the symlink call is injectable
  * so tests can exercise the copy fallback.
  */
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import matter from "gray-matter";
 import type { SkillResource } from "../../rest/generated";
 import type { Agent } from "./agents";
 import { SKILL_NAME_PATTERN } from "./bundled";
+import { skillManifestHash } from "./hash";
+import { readInstalledSkillFiles } from "./installed-files";
 
 export interface InstalledPath {
   /** Absolute path written. */
@@ -134,6 +144,123 @@ export function installSkill({
   }
 
   return { installed, skipped };
+}
+
+export interface UninstallResult {
+  /** Every path removed, canonical first. */
+  removed: string[];
+  /** Agent targets left alone because they are not this skill's install. */
+  kept: string[];
+  /** Agent targets that could not be removed, and why. */
+  skipped: SkippedTarget[];
+}
+
+/**
+ * Remove an installed skill: the canonical copy and each agent's link to it.
+ *
+ * An agent target is removed only when it is a symlink to the canonical copy or
+ * a copy with identical contents. Anything else (a skill the user put there
+ * under the same name) is kept. Like install, per-agent failures are reported
+ * as skipped and only the canonical removal is fatal.
+ */
+export function uninstallSkill({
+  name,
+  project = false,
+  agents,
+  home = homedir(),
+  cwd = process.cwd(),
+}: {
+  name: string;
+  project?: boolean;
+  agents: Agent[];
+  home?: string;
+  cwd?: string;
+}): UninstallResult {
+  // Same guard as installSkill: an unsafe name must never reach rmSync.
+  if (!SKILL_NAME_PATTERN.test(name)) {
+    throw new Error(
+      `Invalid skill name: ${name} (expected lowercase letters, digits, and hyphens)`,
+    );
+  }
+
+  const canonicalDir = project
+    ? join(cwd, ".agents", "skills", name)
+    : join(home, ".agents", "skills", name);
+  const canonicalFiles = existsSync(canonicalDir)
+    ? readInstalledSkillFiles(canonicalDir)
+    : undefined;
+
+  const removed: string[] = [];
+  const kept: string[] = [];
+  const skipped: SkippedTarget[] = [];
+  const seen = new Set([resolve(canonicalDir)]);
+
+  for (const agent of agents) {
+    const baseDir = project
+      ? join(cwd, agent.projectSkillsDir)
+      : agent.globalSkillsDir;
+    const targetDir = join(baseDir, name);
+
+    const key = resolve(targetDir);
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    try {
+      const stat = lstatSync(targetDir, { throwIfNoEntry: false });
+      if (!stat) continue;
+      if (
+        isOurInstall({
+          targetDir,
+          isLink: stat.isSymbolicLink(),
+          canonicalDir,
+          canonicalFiles,
+        })
+      ) {
+        rmSync(targetDir, { recursive: true, force: true });
+        removed.push(targetDir);
+      } else {
+        kept.push(targetDir);
+      }
+    } catch (error) {
+      skipped.push({
+        path: targetDir,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  if (canonicalFiles) {
+    rmSync(canonicalDir, { recursive: true, force: true });
+    removed.unshift(canonicalDir);
+  }
+
+  return { removed, kept, skipped };
+}
+
+function isOurInstall({
+  targetDir,
+  isLink,
+  canonicalDir,
+  canonicalFiles,
+}: {
+  targetDir: string;
+  isLink: boolean;
+  canonicalDir: string;
+  canonicalFiles: Map<string, Uint8Array> | undefined;
+}): boolean {
+  if (isLink) {
+    // A link that can't be resolved (dangling, or no canonical copy) is kept.
+    try {
+      return realpathSync(targetDir) === realpathSync(canonicalDir);
+    } catch {
+      return false;
+    }
+  }
+  if (!canonicalFiles) return false;
+  return (
+    skillManifestHash(readInstalledSkillFiles(targetDir)) ===
+    skillManifestHash(canonicalFiles)
+  );
 }
 
 /**

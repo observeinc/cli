@@ -52,6 +52,7 @@ observe skill install --all
 | `observe skill view`                    | View skill details and content                          |
 | `observe skill install`                 | Install skills into your coding agents                  |
 | `observe skill update`                  | Update installed skills to the latest version           |
+| `observe skill uninstall`               | Remove installed skills from your coding agents         |
 | `observe alert list`                    | List alerts with severity and status filtering          |
 | `observe alert view`                    | View full alert details                                 |
 | `observe monitor mute list`             | List and search monitor mute rules                      |
