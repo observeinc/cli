@@ -111,9 +111,10 @@ export async function uninstallSkills(
     }
     warnSkippedTargets(writer, skipped, paths);
 
-    const mandatory = done.filter((n) =>
-      (MANDATORY_SKILLS as readonly string[]).includes(n),
-    );
+    // Upgrade only reinstalls into the global store, never a --project one.
+    const mandatory = project
+      ? []
+      : done.filter((n) => (MANDATORY_SKILLS as readonly string[]).includes(n));
     if (mandatory.length > 0) {
       writer.warn(
         `${mandatory.join(", ")} will be reinstalled by 'observe cli upgrade'.`,

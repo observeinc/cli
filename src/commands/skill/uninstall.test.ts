@@ -143,4 +143,10 @@ describe("skill uninstall", () => {
       "observe-cli will be reinstalled by 'observe cli upgrade'",
     );
   });
+
+  test("does not warn about upgrade reinstalling with --project", async () => {
+    const { context, stdout } = createMockContext();
+    await uninstallSkills(context, { project: true }, ["observe-cli"], deps());
+    expect(stdout.join("")).not.toContain("reinstalled");
+  });
 });
