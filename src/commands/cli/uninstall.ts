@@ -2,7 +2,8 @@ import { defineCommand } from "../../lib/stricli-wrappers";
 import type { LocalContext } from "../../context";
 import { createWriter } from "../../lib/writer";
 import { detectShell, removeObserveBlocks } from "../../lib/shell";
-import { loadState } from "../../lib/state";
+import { isPermissionError } from "../../lib/binary";
+import { loadState, saveState } from "../../lib/state";
 import { existsSync, unlinkSync } from "node:fs";
 import { basename } from "node:path";
 
@@ -14,13 +15,10 @@ export interface UninstallDeps {
   detectShell?: typeof detectShell;
   removeObserveBlocks?: typeof removeObserveBlocks;
   loadState?: typeof loadState;
+  saveState?: typeof saveState;
+  platform?: NodeJS.Platform;
   removeFile?: (path: string) => void;
   fileExists?: (path: string) => boolean;
-}
-
-function isPermissionError(err: unknown) {
-  const code = (err as NodeJS.ErrnoException | undefined)?.code;
-  return code === "EACCES" || code === "EPERM";
 }
 
 export async function uninstall(
@@ -32,6 +30,8 @@ export async function uninstall(
     detectShell: detectShellImpl = detectShell,
     removeObserveBlocks: removeObserveBlocksImpl = removeObserveBlocks,
     loadState: loadStateImpl = loadState,
+    saveState: saveStateImpl = saveState,
+    platform = process.platform,
     removeFile = unlinkSync,
     fileExists = existsSync,
   } = deps;
@@ -62,12 +62,9 @@ export async function uninstall(
 
   // Only remove files actually named `observe`, so running from source
   // (execPath is `bun`/`node`) never deletes the runtime.
+  const { installPath } = loadStateImpl();
   const candidates = [
-    ...new Set(
-      [loadStateImpl().installPath, process.execPath].filter(
-        (p): p is string => !!p,
-      ),
-    ),
+    ...new Set([installPath, process.execPath].filter((p): p is string => !!p)),
   ];
   const binaries = candidates.filter(
     (p) => /^observe(\.exe)?$/i.test(basename(p)) && fileExists(p),
@@ -78,14 +75,27 @@ export async function uninstall(
       writer.success(`Removed ${binary}`);
     } catch (err) {
       if (isPermissionError(err)) {
+        // Windows won't unlink a running executable, and sudo doesn't exist
+        // there, so don't suggest it.
+        const hint =
+          platform === "win32"
+            ? "Windows cannot delete a running executable; delete it manually."
+            : "Re-run with sudo:  sudo observe cli uninstall";
         throw new Error(
-          `Cannot remove ${binary}: permission denied.\n` +
-            `Re-run with sudo:  sudo observe cli uninstall`,
-          { cause: err },
+          `Cannot remove ${binary}: permission denied.\n${hint}`,
+          {
+            cause: err,
+          },
         );
       }
       throw err;
     }
+  }
+
+  // Forget the removed location so `cli upgrade` doesn't write the binary
+  // back to it.
+  if (installPath && binaries.includes(installPath)) {
+    saveStateImpl({ installPath: undefined });
   }
 
   if (binaries.length === 0) {

@@ -16,11 +16,13 @@ const removeObserveBlocksFn = mock((_configFile: string) => removedCount);
 
 const removeFileFn = mock((_path: string) => undefined);
 let installPath: string | undefined;
+const saveStateFn = mock((_patch: object) => undefined);
 
 const deps: UninstallDeps = {
   detectShell: detectShellFn,
   removeObserveBlocks: removeObserveBlocksFn,
   loadState: () => ({ installPath }),
+  saveState: saveStateFn,
   removeFile: removeFileFn,
   fileExists: () => true,
 };
@@ -29,6 +31,7 @@ beforeEach(() => {
   detectShellFn.mockClear();
   removeObserveBlocksFn.mockClear();
   removeFileFn.mockClear();
+  saveStateFn.mockClear();
   removeFileFn.mockImplementation(() => undefined);
   installPath = "/usr/local/bin/observe";
   shellInfo = {
@@ -117,5 +120,33 @@ describe("cli uninstall", () => {
     expect(out).toContain("No observe binary was removed");
     expect(out).toContain("/tmp/observe-darwin-arm64");
     expect(out).not.toContain("Uninstall complete.");
+  });
+
+  test("clears the removed install path from state", async () => {
+    const { context } = createMockContext();
+    await uninstall.call(context, {}, deps);
+    expect(saveStateFn).toHaveBeenCalledWith({ installPath: undefined });
+  });
+
+  test("does not touch state when nothing was removed", async () => {
+    installPath = "/tmp/observe-darwin-arm64";
+    const { context } = createMockContext();
+    await uninstall.call(context, {}, deps);
+    expect(saveStateFn).not.toHaveBeenCalled();
+  });
+
+  test("does not suggest sudo on Windows", async () => {
+    removeFileFn.mockImplementation(() => {
+      throw Object.assign(new Error("denied"), { code: "EPERM" });
+    });
+    const { context } = createMockContext();
+    let message = "";
+    try {
+      await uninstall.call(context, {}, { ...deps, platform: "win32" });
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err);
+    }
+    expect(message).toContain("Windows cannot delete a running executable");
+    expect(message).not.toContain("sudo");
   });
 });
