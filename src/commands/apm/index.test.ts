@@ -6,6 +6,7 @@ import { EXPERIMENTAL_ENV_VAR, isExperimental } from "../../lib/experimental";
 import { apmRoutes } from "./index";
 import { environmentsCommand } from "./environments";
 import { invocationGraphCommand } from "./invocation-graph";
+import { serviceAlertCommand } from "./service-alert";
 import { serviceHealthCommand } from "./service-health";
 import { servicesCommand } from "./services";
 
@@ -60,8 +61,9 @@ describe("apm routes", () => {
     expect(isExperimental(invocationGraphCommand)).toBe(false);
   });
 
-  test("service-health is experimental inside a visible group", () => {
+  test("the service-monitoring commands are experimental inside a visible group", () => {
     expect(isExperimental(serviceHealthCommand)).toBe(true);
+    expect(isExperimental(serviceAlertCommand)).toBe(true);
     expect(isExperimental(apmRoutes)).toBe(false);
   });
 });

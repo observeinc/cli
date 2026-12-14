@@ -22,6 +22,65 @@ export const CATALOG_SERVICE_TYPES = [
 
 export type CatalogServiceType = (typeof CATALOG_SERVICE_TYPES)[number];
 
+/**
+ * Flags that pin one exact service for the per-service lookups (alerts and
+ * monitors). The API rejects a request missing any of the first three, so
+ * stricli enforces them up front. Spread into a command's `flags`.
+ */
+export const serviceIdentityFlags = {
+  serviceName: {
+    kind: "parsed",
+    parse: String,
+    brief: "Exact service.name",
+    optional: false,
+  },
+  environment: {
+    kind: "parsed",
+    parse: String,
+    brief: "Exact deployment.environment.name (no prefix matching)",
+    optional: false,
+  },
+  serviceNamespace: {
+    kind: "parsed",
+    parse: String,
+    brief:
+      "Exact service.namespace. A service with an empty namespace (shown as - by `apm service-health list`) cannot be looked up here",
+    optional: false,
+  },
+  serviceType: {
+    kind: "enum",
+    values: CATALOG_SERVICE_TYPES,
+    brief: "Type of the service. Omit for Service",
+    optional: true,
+  },
+} as const;
+
+/**
+ * Say what an empty per-service lookup actually asked for, and the two mistakes
+ * that give zero rows without any permission problem: an omitted
+ * `--service-type` means Service (unlike the filter in `service-health`, where
+ * it means every type), and a `-` namespace copied from `service-health`, which
+ * prints `-` for a service with no namespace. The namespace note appears only
+ * when the namespace passed is `-`: the API receives that literal string and
+ * matches no namespace, and an empty namespace cannot be sent.
+ */
+export function describeEmptyLookup(flags: {
+  serviceName: string;
+  environment: string;
+  serviceNamespace: string;
+  serviceType?: CatalogServiceType;
+}): string {
+  const type = flags.serviceType ?? "Service";
+  const typeNote = flags.serviceType
+    ? ""
+    : " (--service-type was omitted, which means Service; use --service-type Database or Messaging for those)";
+  const namespaceNote =
+    flags.serviceNamespace === "-"
+      ? ` You passed namespace "-". apm service-health list prints "-" for a service with no namespace, but the API receives the literal string "-" and matches no such namespace. Services with an empty namespace can't be looked up yet.`
+      : "";
+  return `Looked up ${flags.serviceName} in ${flags.environment}, namespace ${flags.serviceNamespace}, type ${type}${typeNote}.${namespaceNote}`;
+}
+
 const MAX_APM_LIMIT = 100000;
 const MIN_APM_LIMIT = 1;
 
@@ -38,6 +97,34 @@ export function parseApmLimit(value: string): number {
     );
   }
   return num;
+}
+
+/**
+ * Build a `--sort` parser for the apm lists whose API takes a comma-separated
+ * `orderBy`. Each key is one of `fields`, optionally prefixed with `-` for
+ * descending. The API rejects a field named twice (`start,-start` too), so this
+ * does the same before any request. Returns the keys joined without spaces.
+ */
+export function makeSortListParser(
+  fields: readonly string[],
+): (value: string) => string {
+  return (value) => {
+    const keys = value.split(",").map((key) => key.trim());
+    const seen = new Set<string>();
+    for (const key of keys) {
+      const field = key.startsWith("-") ? key.slice(1) : key;
+      if (!fields.includes(field)) {
+        throw new Error(
+          `Invalid sort field: "${key}". Available fields: ${fields.join(", ")} (prefix with - for descending; separate several with commas)`,
+        );
+      }
+      if (seen.has(field)) {
+        throw new Error(`Sort field "${field}" appears more than once`);
+      }
+      seen.add(field);
+    }
+    return keys.join(",");
+  };
 }
 
 /** Format a nullable per-second rate for table/human output. */

@@ -10,6 +10,7 @@ import {
   formatLatency,
   formatRate,
   formatWindow,
+  makeSortListParser,
   paginationHint,
   parseApmLimit,
 } from "./apm-utils";
@@ -24,6 +25,36 @@ describe("parseApmLimit", () => {
     expect(() => parseApmLimit("100001")).toThrow("between");
     expect(() => parseApmLimit("1.5")).toThrow("between");
     expect(() => parseApmLimit("x")).toThrow("between");
+  });
+});
+
+describe("makeSortListParser", () => {
+  const parseSort = makeSortListParser(["start", "level", "id"]);
+
+  test("passes one field or a comma list through, with or without -", () => {
+    expect(parseSort("level")).toBe("level");
+    expect(parseSort("-level")).toBe("-level");
+    expect(parseSort("level,-start")).toBe("level,-start");
+    expect(parseSort("-level,start,-id")).toBe("-level,start,-id");
+  });
+
+  test("trims spaces around each field", () => {
+    expect(parseSort("level, -start")).toBe("level,-start");
+  });
+
+  test("rejects an unknown or empty field and lists the options", () => {
+    expect(() => parseSort("lable")).toThrow(/start, level, id/);
+    expect(() => parseSort("level,nope")).toThrow(/"nope"/);
+    expect(() => parseSort("level,,id")).toThrow(/Invalid sort field: ""/);
+    expect(() => parseSort("level,")).toThrow(/Invalid sort field/);
+    expect(() => parseSort("--level")).toThrow(/Invalid sort field/);
+  });
+
+  test("rejects a field named twice, whatever its direction", () => {
+    expect(() => parseSort("level,level")).toThrow(
+      'Sort field "level" appears more than once',
+    );
+    expect(() => parseSort("start,-start")).toThrow(/more than once/);
   });
 });
 
