@@ -147,6 +147,17 @@ describe("formatApiError", () => {
       expect(await formatApiError(err)).toBe(FEATURE_NOT_ENABLED_MESSAGE);
     });
 
+    test("replaces the APM preview-disabled 403 with the friendly message", async () => {
+      const err = new ResponseError(
+        jsonResponse(403, "Forbidden", {
+          type: "failed_authorization",
+          message:
+            "this feature is currently not accessible and will be enabled at a later date",
+        }),
+      );
+      expect(await formatApiError(err)).toBe(FEATURE_NOT_ENABLED_MESSAGE);
+    });
+
     test("keeps the server message for other 403 types", async () => {
       const err = new ResponseError(
         jsonResponse(403, "Forbidden", {

@@ -2,6 +2,7 @@ import { defineRoutes } from "../../lib/stricli-wrappers";
 import { servicesCommand } from "./services";
 import { environmentsCommand } from "./environments";
 import { invocationGraphCommand } from "./invocation-graph";
+import { serviceHealthCommand } from "./service-health";
 
 const serviceRoutes = defineRoutes({
   routes: {
@@ -21,10 +22,20 @@ const environmentRoutes = defineRoutes({
   },
 });
 
+const serviceHealthRoutes = defineRoutes({
+  routes: {
+    list: serviceHealthCommand,
+  },
+  docs: {
+    brief: "Explore APM service health",
+  },
+});
+
 export const apmRoutes = defineRoutes({
   routes: {
     service: serviceRoutes,
     environment: environmentRoutes,
+    "service-health": serviceHealthRoutes,
     "invocation-graph": invocationGraphCommand,
   },
   docs: {
