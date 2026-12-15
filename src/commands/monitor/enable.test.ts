@@ -9,6 +9,7 @@ import {
 } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { Config } from "../../lib/config";
+import type { AnyMonitor } from "../../rest/monitor/versioned";
 import { MonitorV2RuleKind } from "../../rest/monitor/types";
 import type { Monitor } from "../../rest/monitor/types";
 
@@ -34,12 +35,15 @@ function monitorStub(overrides: Partial<Monitor> = {}): Monitor {
 }
 
 const updateMonitorFn = mock(
-  (_params: { config: Config; id: number; disabled: boolean }): Promise<void> =>
-    Promise.resolve(),
+  (_params: {
+    config: Config;
+    id: number;
+    patch: { disabled: boolean };
+  }): Promise<void> => Promise.resolve(),
 );
 
 const getMonitorFn = mock(
-  (_params: { config: Config; id: number }): Promise<Monitor | null> =>
+  (_params: { config: Config; id: number }): Promise<AnyMonitor | null> =>
     Promise.resolve(monitorStub({ disabled: false })),
 );
 
@@ -104,7 +108,7 @@ describe("monitor enable — API forwarding", () => {
     expect(updateMonitorFn).toHaveBeenCalledTimes(1);
     expect(updateMonitorFn.mock.calls[0]![0]).toMatchObject({
       id: Number(TEST_MONITOR_ID),
-      disabled: false,
+      patch: { disabled: false },
     });
   });
 

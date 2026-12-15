@@ -4,16 +4,22 @@ import { resolve } from "node:path";
 import type { LocalContext } from "../../context";
 import { updateMonitor } from "../../rest/monitor/update-monitor";
 import { getMonitor } from "../../rest/monitor/get-monitor";
-import {
-  MonitorV2RuleKind,
-  type MonitorV2ActionRule,
-  type MonitorV2Definition,
-  type MonitorV2PatchRequest,
-} from "../../rest/monitor/types";
+import type { MonitorV2PatchRequest } from "../../rest/monitor/types";
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
 import { muteStatusWriter } from "../../lib/writer";
 import { parseMonitorId, parseJsonFile } from "../../lib/parsers";
+import { isLegacyBody } from "../../rest/monitor/versioned";
+import { REDACTED_PLACEHOLDER, findRedactedPaths } from "./monitor-utils";
+
+const LEGACY_PATCH_KEYS = [
+  "name",
+  "description",
+  "ruleKind",
+  "definition",
+  "actionRules",
+  "disabled",
+] as const;
 
 interface UpdateMonitorFlags {
   file: string;
@@ -61,28 +67,33 @@ export async function update(
     const raw = readFileImpl(resolve(flags.file));
     const parsed = parseJsonFile<Record<string, unknown>>(raw, "--file");
 
-    const { name, description, ruleKind, definition, actionRules, disabled } =
-      parsed as {
-        name?: string;
-        description?: string;
-        ruleKind?: MonitorV2RuleKind;
-        definition?: MonitorV2Definition;
-        actionRules?: MonitorV2ActionRule[];
-        disabled?: boolean;
-      };
+    // The legacy endpoint would store a mask literally; only the versioned
+    // one keeps the stored value behind it.
+    if (isLegacyBody(parsed)) {
+      const masked = findRedactedPaths(parsed);
+      if (masked.length > 0) {
+        writer.error(
+          `--file holds masked values (${REDACTED_PLACEHOLDER}) at ${masked.join(", ")}, and the legacy shape would save the mask as the value. Remove them, or use the versioned shape.`,
+        );
+        process.exitCode = 1;
+        return;
+      }
+    }
 
-    const patch = Object.fromEntries(
-      Object.entries({
-        name,
-        description,
-        ruleKind,
-        definition,
-        actionRules,
-        disabled,
-      }).filter(([, v]) => v !== undefined),
-    ) as MonitorV2PatchRequest;
+    // A legacy file is cut down to the fields the unversioned PATCH reads. A
+    // versioned file is a merge patch and goes whole: the server ignores its
+    // read-only fields, and a masked value (***REDACTED***) in an inline
+    // action keeps the stored value.
+    const patch = isLegacyBody(parsed)
+      ? (Object.fromEntries(
+          LEGACY_PATCH_KEYS.filter((k) => parsed[k] !== undefined).map((k) => [
+            k,
+            parsed[k],
+          ]),
+        ) as MonitorV2PatchRequest)
+      : parsed;
 
-    await updateMonitorImpl({ config, id, ...patch });
+    await updateMonitorImpl({ config, id, patch });
 
     if (flags.json) {
       const result = await getMonitorImpl({ config, id });
@@ -101,7 +112,6 @@ export async function update(
 }
 
 export const updateCommand = defineCommand({
-  experimental: true,
   loader: async () => update,
   parameters: {
     positional: {
@@ -136,8 +146,16 @@ export const updateCommand = defineCommand({
       "  # edit monitor.json",
       "  observe monitor update <id> --file monitor.json",
       "",
-      "Patchable fields: name, description, ruleKind, definition, actionRules, disabled.",
-      "Read-only fields (id, effectiveScheduling) are ignored.",
+      "On an account with the versioned monitor API the file is a JSON merge",
+      "patch over the monitor as `monitor view --json` prints it: omitted fields",
+      "keep their value, objects merge, arrays replace, and read-only fields",
+      "are ignored. A file with a `definition` or `actionRules` key is the",
+      "legacy shape, which patches name, description, ruleKind, definition,",
+      "actionRules and disabled and works on every account.",
+      "",
+      "Masked values (***REDACTED***, from a viewed webhook header) can be sent",
+      "back as they are: the server keeps the stored value. Do not replace a",
+      "mask with anything unless you mean to change the secret.",
     ].join("\n"),
   },
 });
