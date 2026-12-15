@@ -136,7 +136,7 @@ describe("monitor preview", () => {
       },
       deps,
     );
-    const call = previewFn.mock.calls[0]![0] as Record<string, unknown>;
+    const call = previewFn.mock.calls[0]![0];
     expect(call.activeAt).toBe("2026-12-01T00:00:00Z");
     expect(call.source).toBe("Recorded");
   });
