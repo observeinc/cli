@@ -40,7 +40,8 @@ const SENSITIVE_FLAGS = new Set([
  * inflate its cardinality — every route/command in this CLI is lowercase-kebab.
  */
 export function commandNameFromArgv(argv: string[]): string {
-  if (argv[0] === "chat") return capChatCommand(["chat", argv[1] ?? ""]);
+  const chat = chatStart(argv);
+  if (chat >= 0) return capChatCommand(["chat", argv[chat + 1] ?? ""]);
   if (argv[0] === "instrumentation" && argv[1] === "audit")
     return `instrumentation.${argv[1]}`;
   const path: string[] = [];
@@ -76,13 +77,13 @@ function capChatCommand(path: string[]): string {
  * Chat search terms, filter values and chat ids are user content and must not
  * reach shared telemetry: keep command tokens and flag names, redact the rest.
  */
-function redactChatArgv(argv: string[]): string[] {
-  const result: string[] = [argv[0] ?? "chat"];
+function redactChatArgv(argv: string[], start: number): string[] {
+  const result: string[] = argv.slice(0, start + 1);
   let positionalOnly = false;
-  for (let i = 1; i < argv.length; i++) {
+  for (let i = start + 1; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === undefined) continue;
-    if (i === 1 && CHAT_SUBCOMMANDS.has(arg)) {
+    if (i === start + 1 && CHAT_SUBCOMMANDS.has(arg)) {
       result.push(arg);
     } else if (positionalOnly) {
       result.push("<REDACTED>");
@@ -107,8 +108,15 @@ function redactChatArgv(argv: string[]): string[] {
   return result;
 }
 
+/** Index of `chat` when it is the first non-flag token (so `--help chat ...` counts), else -1. */
+function chatStart(argv: string[]): number {
+  const first = argv.findIndex((token) => !token.startsWith("-"));
+  return first >= 0 && argv[first] === "chat" ? first : -1;
+}
+
 export function redactArgv(argv: string[]): string[] {
-  if (argv[0] === "chat") return redactChatArgv(argv);
+  const chat = chatStart(argv);
+  if (chat >= 0) return redactChatArgv(argv, chat);
   if (argv[0] === "instrumentation" && argv[1] === "audit")
     return redactInstrumentationArgv(argv);
   const result: string[] = [];

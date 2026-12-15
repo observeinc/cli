@@ -40,6 +40,7 @@ function looksLikeId(segment: string): boolean {
 const ID_PARENT_SEGMENTS = new Set(["correlation-tags"]);
 
 const REDACTED = "<REDACTED>";
+const CHAT_PATH_PATTERN = /(^|\/)v1\/chats(?:[/?#]|$)/;
 
 /**
  * Chat ids and search terms are user content: for `/v1/chats[/...]` URLs return
@@ -52,18 +53,22 @@ function sanitizeChatUrl(url: string): { url: string; route: string } | null {
   try {
     parsed = new URL(url);
   } catch {
-    return /\/v1\/chats(?:[/?#]|$)/.test(url)
+    return CHAT_PATH_PATTERN.test(url)
       ? { url: REDACTED, route: "/v1/chats" }
       : null;
   }
-  const path = parsed.pathname;
-  if (path !== "/v1/chats" && !path.startsWith("/v1/chats/")) return null;
-  const rest = path.slice("/v1/chats".length).split("/").filter(Boolean);
+  const match = /(^|\/)v1\/chats(\/|$)/.exec(parsed.pathname);
+  if (!match) return null;
+  const base = parsed.pathname.slice(
+    0,
+    match.index + (match[1] ?? "").length + "v1/chats".length,
+  );
+  const rest = parsed.pathname.slice(base.length).split("/").filter(Boolean);
   if (rest.length > 0) rest[0] = "{id}";
-  const templated = ["/v1/chats", ...rest].join("/");
+  const templated = [base, ...rest].join("/");
   return {
     url: `${parsed.origin}${templated}`,
-    route: templated.replace("{id}", ":id"),
+    route: ["/v1/chats", ...rest].join("/").replace("{id}", ":id"),
   };
 }
 

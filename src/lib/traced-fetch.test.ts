@@ -93,6 +93,7 @@ describe("tracedFetch chat URL redaction", () => {
     const url = "https://x.observeinc.com/v1/chats/chat-abc?expand=true";
     await tracedFetch(url);
     await tracedFetch(new Request(url));
+    expect(exporter.getFinishedSpans().length).toBe(2);
     for (const span of exporter.getFinishedSpans()) {
       expect(span.name).toBe("GET /v1/chats/:id");
       expect(span.attributes["url.full"]).toBe(
@@ -105,6 +106,35 @@ describe("tracedFetch chat URL redaction", () => {
   test("default span name for chat URL has no values", async () => {
     await tracedFetch("https://x.observeinc.com/v1/chats/abc?q=s");
     expect(exporter.getFinishedSpans()[0]!.name).toBe("GET /v1/chats/:id");
+  });
+
+  test("unparseable chat URL fails closed", async () => {
+    const url = "/v1/chats?q=secret";
+    await tracedFetch(url).catch(() => undefined);
+    const span = exporter.getFinishedSpans()[0]!;
+    expect(span.attributes["url.full"]).toBe("<REDACTED>");
+    expect(span.name).not.toContain("secret");
+    expect(seen).toEqual([url]);
+  });
+
+  test.each(["https://h/v1/chatsfoo?q=s", "https://h/v1/foo/chats/abc?q=s"])(
+    "lookalike URL %s is not treated as chat",
+    async (url) => {
+      await tracedFetch(url);
+      const span = exporter.getFinishedSpans()[0]!;
+      expect(span.attributes["url.full"]).toBe(url);
+      expect(span.name).toBe(defaultSpanName("GET", url));
+    },
+  );
+
+  test("chat URL under an apiUrl path prefix is redacted", async () => {
+    await tracedFetch("https://h/api/v1/chats?q=s");
+    await tracedFetch("https://h/api/v1/chats/abc?expand=true");
+    const [list, view] = exporter.getFinishedSpans();
+    expect(list!.attributes["url.full"]).toBe("https://h/api/v1/chats");
+    expect(list!.name).toBe("GET /v1/chats");
+    expect(view!.attributes["url.full"]).toBe("https://h/api/v1/chats/{id}");
+    expect(view!.name).toBe("GET /v1/chats/:id");
   });
 
   test("non-chat URL span unchanged", async () => {

@@ -317,4 +317,17 @@ describe("chat argv redaction", () => {
     );
     expect(names).toEqual(["chat.search"]);
   });
+
+  test("chat is detected as the first non-flag token", async () => {
+    const { redactArgv, commandNameFromArgv } = await import("./telemetry");
+    expect(redactArgv(["--help", "chat", "search", "secret"])).toEqual([
+      "--help",
+      "chat",
+      "search",
+      "<REDACTED>",
+    ]);
+    expect(commandNameFromArgv(["--help", "chat", "search", "secret"])).toBe(
+      "chat.search",
+    );
+  });
 });
