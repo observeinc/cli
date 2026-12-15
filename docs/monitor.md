@@ -7,10 +7,12 @@ same flags in your installed version.
 Commands marked **experimental** are hidden until `OBSERVE_CLI_EXPERIMENTAL=1`
 is set, and their names, flags and output may change without notice.
 
-Every command reads the profile set up by `observe auth login`. A failure
-prints a line starting with `✗` to stderr and exits with code 1. Errors from the
-API, and from reading or parsing `--file`, continue with `Error:`; other input
-checks print their message directly. Check the exit code rather than the text.
+Every command reads the profile set up by `observe auth login`. A failure in a
+command prints a line starting with `✗` to stderr and exits with code 1; most
+messages, including API, profile and `--file` read or parse errors, continue
+with `Error:`. An invalid flag value is reported by the argument parser instead,
+with its own message and a non-zero exit code. Check for a non-zero exit code
+rather than matching the text.
 
 - [Common errors](#common-errors)
 - [Monitors](#monitors): list, view, create, update, delete, enable, disable
@@ -43,12 +45,14 @@ All accounts take the legacy shape, which wraps the query in `definition` and
 the notification rules in `actionRules`. A file with a `definition` or
 `actionRules` key is treated as legacy.
 
-On an account without the versioned API, `view` and `enable` fall back to the
-legacy API on their own, and so does `update` for a legacy-shape file or a patch
-of only `name`, `description`, `disabled` and `ruleKind`. `create`, and an
-`update` patch with any other versioned field, fail with `The versioned monitor API is not enabled for this account, and the file
-uses its shape. Use the legacy shape (ruleKind, definition, actionRules) or ask
-Observe to enable it.`
+On an account without the versioned API, `view`, `enable`, `disable` and
+`delete` fall back to the legacy API on their own, and so does `update` for a
+legacy-shape file or a patch of only `name`, `description`, `disabled` and
+`ruleKind`. A legacy-shape `create` file works on every account. A
+versioned-shape `create` file, and an `update` patch with any other versioned
+field, fail with `The versioned monitor API is not enabled for this account, and
+the file uses its shape. Use the legacy shape (ruleKind, definition,
+actionRules) or ask Observe to enable it.`
 
 Secret values such as webhook headers print as `***REDACTED***`. Send a mask
 back unchanged on `update` to keep the stored value. `create` refuses a file
