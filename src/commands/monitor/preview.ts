@@ -79,15 +79,20 @@ export async function preview(
   try {
     const config = loadConfigImpl();
 
-    const body = parseJsonFile<Record<string, unknown>>(
+    const parsed = parseJsonFile<unknown>(
       readFileImpl(resolve(flags.file)),
       "--file",
     );
-    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
       writer.error("--file must contain a JSON object describing a monitor.");
       process.exitCode = 1;
       return;
     }
+    const body = parsed as Record<string, unknown>;
     if (isLegacyBody(body)) {
       writer.error(
         "--file must be the versioned monitor shape (inputQuery, rules, ...), not the legacy definition/actionRules shape. Use `monitor view --json` on an account with the versioned API.",
