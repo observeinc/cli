@@ -8,8 +8,9 @@ Commands marked **experimental** are hidden until `OBSERVE_CLI_EXPERIMENTAL=1`
 is set, and their names, flags and output may change without notice.
 
 Every command reads the profile set up by `observe auth login`. A failure
-prints a message to stderr and exits with code 1. API errors are prefixed with
-`Error:`, input checks with `✗`.
+prints a line starting with `✗` to stderr and exits with code 1. Errors from the
+API, and from reading or parsing `--file`, continue with `Error:`; other input
+checks print their message directly. Check the exit code rather than the text.
 
 - [Common errors](#common-errors)
 - [Monitors](#monitors): list, view, create, update, delete, enable, disable
@@ -79,8 +80,10 @@ observe monitor view 42001 --json > monitor.json
 ```
 
 Takes a monitor ID. Flags: `--format json|csv`, `--json`. Without a format flag
-it prints a summary (ID, name, state, shared and inline action names) followed
-by the query and rules as JSON. The `--json` body is the file you can edit and
+it prints a summary (ID, name, kind, health, the IDs of bound shared actions and
+the names of inline actions) followed by the query and rules as JSON. On an
+account without the versioned API it prints the action rules (action ID, inline,
+type) and the `definition` instead. The `--json` body is the file you can edit and
 pass to `monitor update --file`.
 
 ### monitor create
