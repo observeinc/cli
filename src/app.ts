@@ -6,6 +6,7 @@ import { dataConnectionRoutes } from "./commands/data-connection/index.js";
 import { datasourceRoutes } from "./commands/datasource/index.js";
 import { datastreamTokenRoutes } from "./commands/datastream-token/index.js";
 import { authRoutes } from "./commands/auth/index.js";
+import { chatRoutes } from "./commands/chat/index.js";
 import { cliRoutes } from "./commands/cli/index.js";
 import { contentRoutes } from "./commands/content/index.js";
 import { dashboardRoutes } from "./commands/dashboard/index.js";
@@ -56,6 +57,7 @@ export const routes = defineRoutes({
     "source-dataset": sourceDatasetRoutes,
     "storage-integration": storageIntegrationRoutes,
     instrumentation: instrumentationRoutes,
+    chat: chatRoutes,
     cli: cliRoutes,
   },
   defaultCommand: "help",
