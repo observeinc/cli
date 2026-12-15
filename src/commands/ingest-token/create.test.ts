@@ -6,7 +6,7 @@ import {
   type IngestTokenCreateResponse,
   type IngestTokenResource,
 } from "../../rest/generated";
-import { ResponseError } from "../../rest/generated/runtime";
+import { FetchError, ResponseError } from "../../rest/generated/runtime";
 import type { CreateIngestTokenDeps } from "./create";
 import { create } from "./create";
 
@@ -380,7 +380,7 @@ describe("ingest-token create", () => {
       createUpgrading();
       getIngestTokenFn
         .mockImplementationOnce(() =>
-          Promise.reject(new TypeError("fetch failed")),
+          Promise.reject(new FetchError(new TypeError("fetch failed"))),
         )
         .mockImplementationOnce(() => Promise.resolve(routed));
       const { context, stdout, stderr, getExitCode } = createMockContext();
@@ -394,6 +394,27 @@ describe("ingest-token create", () => {
       expect(stderr.join("")).toContain("fetch failed");
       expect(JSON.parse(stdout.join(""))).toEqual(routed);
       expect(getExitCode()).toBeUndefined();
+    });
+
+    test("fails immediately on an error that is not a network or HTTP error", async () => {
+      createUpgrading();
+      getIngestTokenFn.mockImplementationOnce(() =>
+        Promise.reject(new TypeError("cannot read properties of undefined")),
+      );
+      const { context, stdout, stderr, getExitCode } = createMockContext();
+      await create.call(
+        context,
+        { fromDatastreamToken: "ds1Lz7bi9tKOowuoKv7o", wait: true },
+        deps,
+      );
+
+      expect(getExitCode()).toBe(1);
+      expect(getIngestTokenFn).toHaveBeenCalledTimes(1);
+      expect(sleepFn).toHaveBeenCalledTimes(1);
+      expect(stderr.join("")).toContain(
+        "Error: cannot read properties of undefined",
+      );
+      expect(stdout).toEqual([]);
     });
 
     test.each([400, 401, 403])(
@@ -437,16 +458,22 @@ describe("ingest-token create", () => {
       const errorText = stderr.join("");
       expect(errorText).toContain("did not finish after 20 minutes");
       expect(errorText).toContain("Run the same command again");
+      const checks = stderr.filter((line) => line.includes("Routing mode is"));
+      expect(checks).toHaveLength(20);
+      for (const line of checks.slice(0, -1)) {
+        expect(line).toContain("Next check in 60s.");
+      }
+      expect(checks.at(-1)).not.toContain("Next check");
     });
 
-    test("shortens the last sleep so the final check lands on the deadline", async () => {
+    test("shortens the last sleep to land on the deadline and announces that wait", async () => {
       createUpgrading();
       getIngestTokenFn.mockImplementation(() => {
-        clock += 25_000;
+        clock += 25_400;
         return Promise.resolve(stillUpgrading);
       });
       const wakeTimes: number[] = [];
-      const { context, getExitCode } = createMockContext();
+      const { context, stderr, getExitCode } = createMockContext();
       await create.call(
         context,
         { fromDatastreamToken: "ds1Lz7bi9tKOowuoKv7o", wait: true },
@@ -462,6 +489,9 @@ describe("ingest-token create", () => {
 
       expect(getExitCode()).toBe(1);
       expect(wakeTimes.at(-1)).toBe(upgradeTimeoutMs);
+      const checks = stderr.filter((line) => line.includes("Routing mode is"));
+      expect(checks.at(-2)).toContain("Next check in 5s.");
+      expect(checks.at(-1)).not.toContain("Next check");
     });
   });
 });

@@ -9,10 +9,11 @@ import {
   type IngestTokenCreateResponse,
   type IngestTokenResource,
 } from "../../rest/generated";
-import { ResponseError } from "../../rest/generated/runtime";
+import { FetchError, ResponseError } from "../../rest/generated/runtime";
 
 const POLL_INTERVAL_MS = 60_000;
-const UPGRADE_TIMEOUT_MS = 20 * 60_000;
+const UPGRADE_TIMEOUT_MINUTES = 20;
+const UPGRADE_TIMEOUT_MS = UPGRADE_TIMEOUT_MINUTES * 60_000;
 
 interface CreateIngestTokenFlags {
   name?: string;
@@ -31,7 +32,8 @@ export interface CreateIngestTokenDeps {
 }
 
 function isTransientPollError(error: unknown) {
-  if (!(error instanceof ResponseError)) return true;
+  if (error instanceof FetchError) return true;
+  if (!(error instanceof ResponseError)) return false;
   const { status } = error.response;
   return status === 404 || status === 429 || status >= 500;
 }
@@ -52,30 +54,36 @@ async function waitForRouted({
   progress: (message: string) => void;
 }) {
   const deadline = now() + UPGRADE_TIMEOUT_MS;
-  const intervalSeconds = POLL_INTERVAL_MS / 1000;
+  const nextWaitMs = () => Math.min(POLL_INTERVAL_MS, deadline - now());
+  const nextCheckNote = () => {
+    const waitMs = nextWaitMs();
+    return waitMs > 0 ? ` Next check in ${Math.ceil(waitMs / 1000)}s.` : "";
+  };
   let current: IngestTokenCreateResponse | IngestTokenResource = created;
 
   progress(
-    `Upgrade in progress. Checking every ${intervalSeconds}s for up to ${UPGRADE_TIMEOUT_MS / 60_000} minutes.`,
+    `Upgrade in progress. Checking every ${POLL_INTERVAL_MS / 1000}s for up to ${UPGRADE_TIMEOUT_MINUTES} minutes.`,
   );
 
   while (current.routingMode !== IngestTokenRoutingMode.Routed) {
-    const remaining = deadline - now();
-    if (remaining <= 0) return undefined;
+    const waitMs = nextWaitMs();
+    if (waitMs <= 0) return undefined;
 
-    await sleep(Math.min(POLL_INTERVAL_MS, remaining));
+    await sleep(waitMs);
     try {
       current = await getIngestTokenImpl({ config, id: created.id });
       if (current.routingMode !== IngestTokenRoutingMode.Routed) {
         progress(
-          `Routing mode is ${current.routingMode ?? "unknown"}. Next check in ${intervalSeconds}s.`,
+          `Routing mode is ${current.routingMode ?? "unknown"}.${nextCheckNote()}`,
         );
       }
     } catch (error) {
       if (!isTransientPollError(error)) throw error;
-      progress(
-        `Check failed (${await formatApiError(error)}). Next check in ${intervalSeconds}s.`,
-      );
+      const reason =
+        error instanceof FetchError
+          ? error.cause.message
+          : await formatApiError(error);
+      progress(`Check failed (${reason}).${nextCheckNote()}`);
     }
   }
 
@@ -139,7 +147,7 @@ export async function create(
       });
       if (!routed) {
         writer.error(
-          `The upgrade of ${created.id} did not finish after ${UPGRADE_TIMEOUT_MS / 60_000} minutes. Run the same command again to resend the upgrade request.`,
+          `The upgrade of ${created.id} did not finish after ${UPGRADE_TIMEOUT_MINUTES} minutes. Run the same command again to resend the upgrade request.`,
         );
         process.exitCode = 1;
         return;
