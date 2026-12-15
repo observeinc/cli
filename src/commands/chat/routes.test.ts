@@ -1,6 +1,18 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { config } from "./fixtures";
 
-function runCli({ enabled, args }: { enabled: boolean; args: string[] }) {
+function runCli({
+  enabled,
+  args,
+  captureRequestIn,
+}: {
+  enabled: boolean;
+  args: string[];
+  captureRequestIn?: string;
+}) {
   const result = Bun.spawnSync({
     cwd: new URL("../../../", import.meta.url).pathname,
     cmd: [
@@ -11,11 +23,30 @@ function runCli({ enabled, args }: { enabled: boolean; args: string[] }) {
         import { run } from "@stricli/core";
         import { app } from "./src/app.ts";
         import { buildContext } from "./src/context.ts";
-        globalThis.fetch = () => { throw new Error("Unexpected network request"); };
+        import { saveConfig } from "./src/lib/config.ts";
+        if (${captureRequestIn !== undefined}) {
+          saveConfig(${JSON.stringify(config)});
+          globalThis.fetch = async (input) => {
+            process.stderr.write(String(input) + "\\n");
+            return Response.json({ chats: [], meta: { totalCount: 0 } });
+          };
+        } else {
+          globalThis.fetch = () => { throw new Error("Unexpected network request"); };
+        }
         await run(app, ${JSON.stringify(args)}, buildContext(process));
       `,
     ],
-    env: { ...process.env, OBSERVE_CLI_EXPERIMENTAL: enabled ? "1" : "" },
+    env: {
+      ...process.env,
+      OBSERVE_CLI_EXPERIMENTAL: enabled ? "1" : "",
+      ...(captureRequestIn
+        ? {
+            HOME: captureRequestIn,
+            USERPROFILE: captureRequestIn,
+            OBSERVE_PROFILE: "",
+          }
+        : {}),
+    },
   });
   return {
     exitCode: result.exitCode,
@@ -62,3 +93,29 @@ for (const args of [
     expect(result.stderr).toContain("non-negative integer");
   });
 }
+
+test("CLI pagination reaches the REST URL without rounding int64 values", () => {
+  const home = mkdtempSync(join(tmpdir(), "observe-chat-pagination-"));
+  try {
+    for (const [command, limit, offset] of [
+      ["list", "0", "9223372036854775807"],
+      ["search", "9223372036854775807", "9007199254740993"],
+      ["list", "25", "37"],
+    ] as const) {
+      const { exitCode, stderr } = runCli({
+        enabled: true,
+        args: ["chat", command, "--limit", limit, "--offset", offset, "--json"],
+        captureRequestIn: home,
+      });
+      expect(exitCode).toBe(0);
+      const params = new URL(stderr.trim()).searchParams;
+      expect(Object.fromEntries(params)).toEqual({
+        ...(command === "search" ? { scope: "All" } : {}),
+        limit,
+        offset,
+      });
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

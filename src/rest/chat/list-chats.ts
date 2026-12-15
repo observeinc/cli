@@ -11,8 +11,8 @@ export interface ListChatsQuery {
   alertId?: string;
   monitorId?: string;
   serviceName?: string;
-  limit?: number;
-  offset?: number;
+  limit?: string;
+  offset?: string;
 }
 
 interface ChatListResponse {
@@ -25,10 +25,8 @@ export async function listChats({
   ...params
 }: { config: Config } & ListChatsQuery) {
   const query = new URLSearchParams();
-  for (const [key, value] of Object.entries<string | number | undefined>(
-    params,
-  )) {
-    if (value !== undefined) query.set(key, String(value));
+  for (const [key, value] of Object.entries<string | undefined>(params)) {
+    if (value !== undefined) query.set(key, value);
   }
   return requestChat<ChatListResponse>({
     config,

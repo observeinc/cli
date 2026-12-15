@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ResponseError } from "../../rest/generated/runtime";
 import { createMockContext } from "../../test-helpers";
 import { chat, config, forbidden } from "./fixtures";
 import { list } from "./list";
@@ -27,11 +28,15 @@ test("maps --all and explicit zero pagination and writes clean JSON", async () =
   const { context, stdout } = createMockContext();
   await list.call(
     context,
-    { all: true, limit: 0, offset: 0, format: "json" },
+    { all: true, limit: "0", offset: "0", format: "json" },
     {
       loadConfig: () => config,
       listChats: async (request) => {
-        expect(request).toMatchObject({ scope: "All", limit: 0, offset: 0 });
+        expect(request).toMatchObject({
+          scope: "All",
+          limit: "0",
+          offset: "0",
+        });
         return { chats: [chat], meta: { totalCount: -1 } };
       },
     },
@@ -65,5 +70,44 @@ test("preserves formatter output for real authorization errors", async () => {
     },
   );
   expect(stderr.join("")).toContain("HTTP 403 Forbidden: Access denied");
+  expect(getExitCode()).toBe(1);
+});
+
+test("keeps table cells single-line and displays controls as text", async () => {
+  const { context, stdout } = createMockContext();
+  await list.call(
+    context,
+    {},
+    {
+      loadConfig: () => config,
+      listChats: async () => ({
+        chats: [{ ...chat, label: "Multi\r\nline", summary: "A\u0007B\nC" }],
+        meta: { totalCount: 1 },
+      }),
+    },
+  );
+  const row = stdout
+    .join("")
+    .split("\n")
+    .find((line) => line.includes(chat.id));
+  expect(row).toContain("Multi line");
+  expect(row).toContain("A\\x07B C");
+});
+
+test("displays controls in API error messages as text", async () => {
+  const { context, stderr, getExitCode } = createMockContext();
+  await list.call(
+    context,
+    {},
+    {
+      loadConfig: () => config,
+      listChats: async () => {
+        throw new ResponseError(
+          Response.json({ message: "Invalid\tvalue" }, { status: 400 }),
+        );
+      },
+    },
+  );
+  expect(stderr.join("")).toContain("Invalid\\x09value");
   expect(getExitCode()).toBe(1);
 });

@@ -2,41 +2,50 @@ import type { LocalContext } from "../../context";
 import { loadConfig } from "../../lib/config";
 import { renderAsCSV } from "../../lib/formatters/csv";
 import { createColumnHelper, formatTable } from "../../lib/formatters/table";
-import { parseNonNegativeInt } from "../../lib/parsers";
 import { listChats, type ListChatsQuery } from "../../rest/chat";
 import {
   chatMetadata,
   chatOutput,
   reportChatError,
+  terminalText,
   type OutputFlags,
 } from "./output";
 
 export type PaginationFlags = Pick<ListChatsQuery, "limit" | "offset">;
 
+function parsePagination(value: string) {
+  if (!/^[0-9]+$/.test(value)) {
+    throw new Error("Value must be a non-negative integer");
+  }
+  // The API accepts int64; keep the digits exact and let the API enforce its range.
+  return value;
+}
+
 export const paginationFlags = {
   limit: {
     kind: "parsed",
-    parse: parseNonNegativeInt,
+    parse: parsePagination,
     brief: "Maximum number of chats to return",
     optional: true,
   },
   offset: {
     kind: "parsed",
-    parse: parseNonNegativeInt,
+    parse: parsePagination,
     brief: "Number of results to skip",
     optional: true,
   },
 } as const;
 
 const column = createColumnHelper<ReturnType<typeof chatMetadata>>();
+const cell = (text: string) => terminalText({ text, singleLine: true });
 const columns = [
-  column.accessor((chat) => chat.id, { header: "ID" }),
-  column.accessor((chat) => chat.label ?? "-", { header: "LABEL" }),
-  column.accessor((chat) => chat.summary ?? "-", {
+  column.accessor((chat) => cell(chat.id), { header: "ID" }),
+  column.accessor((chat) => cell(chat.label ?? "-"), { header: "LABEL" }),
+  column.accessor((chat) => cell(chat.summary ?? "-"), {
     header: "SUMMARY",
     flex: true,
   }),
-  column.accessor((chat) => chat.updatedAt, { header: "UPDATED" }),
+  column.accessor((chat) => cell(chat.updatedAt), { header: "UPDATED" }),
 ];
 
 export interface CollectionDeps {

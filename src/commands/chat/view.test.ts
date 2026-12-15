@@ -77,3 +77,41 @@ test("renders metadata and reports when a chat has no messages", async () => {
   expect(stdout.join("")).toContain("Checkout latency");
   expect(stdout.join("")).toContain("No messages found.");
 });
+
+test("display escapes isolated controls in transcript text and nested metadata", async () => {
+  const { context, stdout } = createMockContext();
+  await view.call(context, {}, "chat-1", {
+    loadConfig: () => config,
+    getChat: async () => ({
+      ...chat,
+      label: "Chat\tlabel",
+      createdBy: { id: "12", label: "Author\u007f" },
+      messages: [
+        { role: "user\u001b", indexedText: "First\r\nSecond\rThird\u0085" },
+      ],
+    }),
+  });
+  const output = stdout.join("");
+  expect(output).toContain("Chat\\x09label");
+  expect(output).toContain("Author\\x7f");
+  expect(output).toContain("user\\x1b: First\nSecond\\x0dThird\\x85");
+});
+
+test("JSON and CSV leave the transcript data unchanged", async () => {
+  const indexedText = "First\tsegment\nSecond segment";
+  const deps = {
+    loadConfig: () => config,
+    getChat: async () => ({
+      ...chat,
+      messages: [{ role: "user", indexedText }],
+    }),
+  };
+  const json = createMockContext();
+  await view.call(json.context, { format: "json" }, "chat-1", deps);
+  expect(JSON.parse(json.stdout.join(""))).toMatchObject({
+    messages: [{ role: "user", indexedText }],
+  });
+  const csv = createMockContext();
+  await view.call(csv.context, { format: "csv" }, "chat-1", deps);
+  expect(csv.stdout.join("")).toContain("First\\tsegment\\nSecond segment");
+});

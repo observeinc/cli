@@ -35,8 +35,8 @@ test("sends the collection query over GET using the configured URL and auth", as
     alertId: "alert-1",
     monitorId: "9223372036854775807",
     serviceName: "checkout/prod",
-    limit: 0,
-    offset: 0,
+    limit: "0",
+    offset: "0",
   } as const;
   expect(await listChats({ config: apiConfig, ...query })).toEqual(result);
   const request = requests[1]!;
@@ -48,11 +48,7 @@ test("sends the collection query over GET using the configured URL and auth", as
   expect(request.headers.get("user-agent")).toStartWith("observe-cli-ts/");
   expect(url.pathname).toBe("/proxy/v1/chats");
   expect(url.search).toContain("%2B05%3A30");
-  expect(Object.fromEntries(url.searchParams)).toEqual({
-    ...query,
-    limit: "0",
-    offset: "0",
-  });
+  expect(Object.fromEntries(url.searchParams)).toEqual(query);
 });
 
 test("sends expand=true with a chat ID encoded as one path segment", async () => {

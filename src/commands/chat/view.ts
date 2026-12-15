@@ -10,6 +10,8 @@ import {
   chatOutput,
   outputFlags,
   reportChatError,
+  terminalMetadata,
+  terminalText,
   type OutputFlags,
 } from "./output";
 
@@ -45,10 +47,13 @@ export async function view(
     } else if (format === "csv") {
       writer.write(renderAsCSV({ ...metadata, messages }));
     } else {
-      renderObject(metadata, (line) => writer.write(line), { title: "Chat" });
+      renderObject(terminalMetadata(metadata), (line) => writer.write(line), {
+        title: "Chat",
+      });
       if (!chat.messages?.length) writer.info("No messages found.");
       for (const { role, indexedText } of messages) {
-        writer.write(`${role}: ${indexedText}`);
+        const label = terminalText({ text: role, singleLine: true });
+        writer.write(`${label}: ${terminalText({ text: indexedText })}`);
       }
     }
   } catch (error) {

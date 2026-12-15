@@ -15,8 +15,8 @@ test("maps each search flag to the REST request and supports CSV", async () => {
       alertId: "alert-1",
       monitorId: "9223372036854775807",
       service: "checkout/prod",
-      limit: 0,
-      offset: 0,
+      limit: "0",
+      offset: "0",
       format: "csv",
     },
     "checkout latency",
@@ -32,8 +32,8 @@ test("maps each search flag to the REST request and supports CSV", async () => {
           alertId: "alert-1",
           monitorId: "9223372036854775807",
           serviceName: "checkout/prod",
-          limit: 0,
-          offset: 0,
+          limit: "0",
+          offset: "0",
         });
         return { chats: [chat], meta: { totalCount: -1 } };
       },
