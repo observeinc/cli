@@ -39,6 +39,34 @@ function looksLikeId(segment: string): boolean {
  */
 const ID_PARENT_SEGMENTS = new Set(["correlation-tags"]);
 
+const REDACTED = "<REDACTED>";
+
+/**
+ * Chat ids and search terms are user content: for `/v1/chats[/...]` URLs return
+ * the sanitized URL (no query string, id segment templated as `{id}`) and the
+ * matching span route. Returns null for other URLs, and a fully redacted URL
+ * when a chat-looking URL can't be parsed.
+ */
+function sanitizeChatUrl(url: string): { url: string; route: string } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return /\/v1\/chats(?:[/?#]|$)/.test(url)
+      ? { url: REDACTED, route: "/v1/chats" }
+      : null;
+  }
+  const path = parsed.pathname;
+  if (path !== "/v1/chats" && !path.startsWith("/v1/chats/")) return null;
+  const rest = path.slice("/v1/chats".length).split("/").filter(Boolean);
+  if (rest.length > 0) rest[0] = "{id}";
+  const templated = ["/v1/chats", ...rest].join("/");
+  return {
+    url: `${parsed.origin}${templated}`,
+    route: templated.replace("{id}", ":id"),
+  };
+}
+
 /**
  * Low-cardinality span name for a request, e.g. "POST /v1/dataset/:id".
  *
@@ -83,15 +111,18 @@ export async function tracedFetch(
         ? input.toString()
         : input.url;
 
+  const chat = sanitizeChatUrl(url);
   const tracer = trace.getTracer(TRACER_NAME, CURRENT_CLI_VERSION);
 
   return tracer.startActiveSpan(
-    spanName ?? defaultSpanName(method, url),
+    chat
+      ? `${method} ${chat.route}`
+      : (spanName ?? defaultSpanName(method, url)),
     {
       kind: SpanKind.CLIENT,
       attributes: {
         [ATTR_HTTP_REQUEST_METHOD]: method,
-        [ATTR_URL_FULL]: url,
+        [ATTR_URL_FULL]: chat ? chat.url : url,
         [ATTR_SERVER_ADDRESS]: serverAddress(url),
       },
     },

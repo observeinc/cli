@@ -40,6 +40,7 @@ const SENSITIVE_FLAGS = new Set([
  * inflate its cardinality — every route/command in this CLI is lowercase-kebab.
  */
 export function commandNameFromArgv(argv: string[]): string {
+  if (argv[0] === "chat") return capChatCommand(["chat", argv[1] ?? ""]);
   if (argv[0] === "instrumentation" && argv[1] === "audit")
     return `instrumentation.${argv[1]}`;
   const path: string[] = [];
@@ -50,7 +51,64 @@ export function commandNameFromArgv(argv: string[]): string {
   return path.length > 0 ? path.join(".") : "cli";
 }
 
+const CHAT_SUBCOMMANDS = new Set(["list", "search", "view"]);
+const CHAT_VALUE_FLAGS = new Set([
+  "--start-time",
+  "--end-time",
+  "--alert-id",
+  "--monitor-id",
+  "--service",
+  "--limit",
+  "--offset",
+  "--max-messages",
+  "--format",
+]);
+
+/** Keep `chat` plus a known subcommand; never any further (user-supplied) token. */
+function capChatCommand(path: string[]): string {
+  const sub = path[1];
+  return sub !== undefined && CHAT_SUBCOMMANDS.has(sub)
+    ? `chat.${sub}`
+    : "chat";
+}
+
+/**
+ * Chat search terms, filter values and chat ids are user content and must not
+ * reach shared telemetry: keep command tokens and flag names, redact the rest.
+ */
+function redactChatArgv(argv: string[]): string[] {
+  const result: string[] = [argv[0] ?? "chat"];
+  let positionalOnly = false;
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === undefined) continue;
+    if (i === 1 && CHAT_SUBCOMMANDS.has(arg)) {
+      result.push(arg);
+    } else if (positionalOnly) {
+      result.push("<REDACTED>");
+    } else if (arg === "--") {
+      positionalOnly = true;
+      result.push(arg);
+    } else if (arg.startsWith("--")) {
+      const eqIdx = arg.indexOf("=");
+      if (eqIdx !== -1) {
+        result.push(`${arg.slice(0, eqIdx)}=<REDACTED>`);
+      } else {
+        result.push(arg);
+        if (CHAT_VALUE_FLAGS.has(arg) && i + 1 < argv.length) {
+          result.push("<REDACTED>");
+          i++;
+        }
+      }
+    } else {
+      result.push("<REDACTED>");
+    }
+  }
+  return result;
+}
+
 export function redactArgv(argv: string[]): string[] {
+  if (argv[0] === "chat") return redactChatArgv(argv);
   if (argv[0] === "instrumentation" && argv[1] === "audit")
     return redactInstrumentationArgv(argv);
   const result: string[] = [];
@@ -297,7 +355,10 @@ async function shutdownTracing() {
  */
 export function setCommandSpanName(span: Span | undefined, command: string) {
   if (span && command) {
-    span.updateName(command);
-    span.setAttribute("cli.command", command);
+    const name = command.startsWith("chat.")
+      ? capChatCommand(command.split("."))
+      : command;
+    span.updateName(name);
+    span.setAttribute("cli.command", name);
   }
 }
