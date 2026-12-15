@@ -8,7 +8,8 @@ Commands marked **experimental** are hidden until `OBSERVE_CLI_EXPERIMENTAL=1`
 is set, and their names, flags and output may change without notice.
 
 Every command reads the profile set up by `observe auth login`. A failure
-prints `Error: <message>` to stderr and exits with code 1.
+prints a message to stderr and exits with code 1. API errors are prefixed with
+`Error:`, input checks with `✗`.
 
 - [Common errors](#common-errors)
 - [Monitors](#monitors): list, view, create, update, delete, enable, disable
@@ -41,9 +42,10 @@ All accounts take the legacy shape, which wraps the query in `definition` and
 the notification rules in `actionRules`. A file with a `definition` or
 `actionRules` key is treated as legacy.
 
-On an account without the versioned API, `view`, `update` and `enable` fall
-back to the legacy API on their own. `create` cannot: a versioned file fails
-with `The versioned monitor API is not enabled for this account, and the file
+On an account without the versioned API, `view` and `enable` fall back to the
+legacy API on their own, and so does `update` for a legacy-shape file or a patch
+of only `name`, `description`, `disabled` and `ruleKind`. `create`, and an
+`update` patch with any other versioned field, fail with `The versioned monitor API is not enabled for this account, and the file
 uses its shape. Use the legacy shape (ruleKind, definition, actionRules) or ask
 Observe to enable it.`
 
@@ -188,8 +190,8 @@ observe monitor delete 42001 --yes
 ```
 
 Flag: `--yes` skips the confirmation prompt and is required when stdin is not a
-terminal. Prints `Monitor 42001 deleted.` Deleting an unknown ID prints
-`Monitor not found: <id>`.
+terminal. Prints `Monitor 42001 deleted.` Without `--yes`, an unknown ID prints
+`Monitor not found: <id>`; with `--yes` it fails with the HTTP 404 error.
 
 ### monitor enable / monitor disable
 
@@ -256,7 +258,8 @@ healthy monitor from an input query that returned no rows. Server warnings print
 as `<code>: <message>` above the table.
 
 Errors: `--active-at cannot be combined with --start or --end.`; an `--file` that
-is not a JSON object; a 422 for an invalid definition; the not-enabled error
+is not a JSON object, or that uses the legacy shape (`definition` or
+`actionRules`), so a legacy `view --json` file cannot be previewed; a 422 for an invalid definition; the not-enabled error
 when the preview API is off for your account.
 
 ## Shared actions
