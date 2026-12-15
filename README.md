@@ -85,6 +85,9 @@ observe skill install --all
 | `observe cli uninstall`                 | Remove shell integration                                |
 | `observe cli upgrade`                   | Upgrade to the latest version                           |
 
+Flags, example files and error cases for the monitor commands are in
+[docs/monitor.md](docs/monitor.md).
+
 ### Experimental commands
 
 Experimental commands are hidden by default and gated behind an environment
