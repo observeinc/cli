@@ -3,7 +3,7 @@ import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { Config } from "../../lib/config";
 import { ResponseError } from "../../rest/generated/runtime";
 import { FEATURE_NOT_ENABLED_MESSAGE } from "../../lib/format-error";
-import { preview } from "./preview";
+import { parseSource, preview } from "./preview";
 
 suppressAnsiColor();
 
@@ -44,12 +44,13 @@ const RESPONSE = {
 const previewFn = mock(
   (_p: Record<string, unknown>): Promise<unknown> => Promise.resolve(RESPONSE),
 );
-let file = JSON.stringify({
+const DEFAULT_FILE = JSON.stringify({
   ruleKind: "Count",
   lookbackSeconds: 300,
   inputQuery: { stages: [] },
   rules: [],
 });
+let file = DEFAULT_FILE;
 const deps = {
   loadConfig: () => config,
   previewMonitor: previewFn,
@@ -57,7 +58,10 @@ const deps = {
 } as unknown as Parameters<typeof preview>[1];
 
 describe("monitor preview", () => {
-  beforeEach(() => previewFn.mockClear());
+  beforeEach(() => {
+    previewFn.mockClear();
+    file = DEFAULT_FILE;
+  });
 
   test("sends the file with a filled-in name and the window flags", async () => {
     const { context, stdout } = createMockContext();
@@ -96,6 +100,59 @@ describe("monitor preview", () => {
     expect(call.monitorCreateRequest.name).toBe("mine");
   });
 
+  test("a null or empty name in the file gets the placeholder", async () => {
+    for (const name of [null, ""]) {
+      previewFn.mockClear();
+      file = JSON.stringify({ name, ruleKind: "Count" });
+      const { context } = createMockContext();
+      await preview.call(context, { file: "m.json" }, deps);
+      const call = previewFn.mock.calls[0]![0] as {
+        monitorCreateRequest: { name: string };
+      };
+      expect(call.monitorCreateRequest.name).toBe("preview");
+    }
+  });
+
+  test("a file that is not a JSON object is refused", async () => {
+    for (const content of ["null", "[]", "5"]) {
+      previewFn.mockClear();
+      file = content;
+      const { context, stderr, getExitCode } = createMockContext();
+      await preview.call(context, { file: "m.json" }, deps);
+      expect(getExitCode()).toBe(1);
+      expect(stderr.join("")).toContain("JSON object");
+      expect(previewFn).not.toHaveBeenCalled();
+    }
+  });
+
+  test("--active-at and --source reach the API call", async () => {
+    const { context } = createMockContext();
+    await preview.call(
+      context,
+      {
+        file: "m.json",
+        activeAt: "2026-12-01T00:00:00Z",
+        source: "Recorded" as never,
+      },
+      deps,
+    );
+    const call = previewFn.mock.calls[0]![0] as Record<string, unknown>;
+    expect(call.activeAt).toBe("2026-12-01T00:00:00Z");
+    expect(call.source).toBe("Recorded");
+  });
+
+  test("--format csv prints the alerts as CSV", async () => {
+    const { context, stdout } = createMockContext();
+    await preview.call(context, { file: "m.json", format: "csv" }, deps);
+    const out = stdout.join("");
+    expect(out).toContain("groupingHash");
+    expect(out).not.toContain("alert(s)");
+  });
+
+  test("an invalid --source is rejected", () => {
+    expect(() => parseSource("Bogus")).toThrow("Invalid source");
+  });
+
   test("--json prints the response as received", async () => {
     const { context, stdout } = createMockContext();
     await preview.call(context, { file: "m.json", json: true }, deps);
@@ -111,17 +168,19 @@ describe("monitor preview", () => {
     expect(previewFn).not.toHaveBeenCalled();
   });
 
-  test("--active-at with --start is refused", async () => {
-    file = JSON.stringify({ ruleKind: "Count" });
-    const { context, stderr, getExitCode } = createMockContext();
-    await preview.call(
-      context,
-      { file: "m.json", activeAt: "2026-12-01T00:00:00Z", start: "x" },
-      deps,
-    );
-    expect(getExitCode()).toBe(1);
-    expect(stderr.join("")).toContain("--active-at");
-    expect(previewFn).not.toHaveBeenCalled();
+  test("--active-at with --start or --end is refused", async () => {
+    for (const extra of [{ start: "x" }, { end: "x" }]) {
+      previewFn.mockClear();
+      const { context, stderr, getExitCode } = createMockContext();
+      await preview.call(
+        context,
+        { file: "m.json", activeAt: "2026-12-01T00:00:00Z", ...extra },
+        deps,
+      );
+      expect(getExitCode()).toBe(1);
+      expect(stderr.join("")).toContain("--active-at");
+      expect(previewFn).not.toHaveBeenCalled();
+    }
   });
 
   test("an empty result explains what it does not mean", async () => {

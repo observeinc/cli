@@ -83,6 +83,11 @@ export async function preview(
       readFileImpl(resolve(flags.file)),
       "--file",
     );
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      writer.error("--file must contain a JSON object describing a monitor.");
+      process.exitCode = 1;
+      return;
+    }
     if (isLegacyBody(body)) {
       writer.error(
         "--file must be the versioned monitor shape (inputQuery, rules, ...), not the legacy definition/actionRules shape. Use `monitor view --json` on an account with the versioned API.",
@@ -102,8 +107,11 @@ export async function preview(
       config,
       // The server requires a name but ignores it.
       monitorCreateRequest: {
-        name: "preview",
         ...body,
+        name:
+          typeof body.name === "string" && body.name !== ""
+            ? body.name
+            : "preview",
       } as unknown as MonitorCreateRequest,
       startTime: flags.start,
       endTime: flags.end,
@@ -145,7 +153,7 @@ export async function preview(
 
 const VALID_SOURCES = Object.values(MonitorPreviewSourceMode);
 
-function parseSource(value: string): MonitorPreviewSourceMode {
+export function parseSource(value: string): MonitorPreviewSourceMode {
   if (!VALID_SOURCES.includes(value as MonitorPreviewSourceMode)) {
     throw new Error(
       `Invalid source: "${value}". Available sources: ${VALID_SOURCES.join(", ")}`,
