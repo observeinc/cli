@@ -9,6 +9,7 @@ import {
 } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import { resolve } from "node:path";
+import { GqlApiError } from "../../gql/gql-request";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
 const gqlModulePath = resolve(
@@ -109,5 +110,50 @@ describe("datastream list", () => {
     await list.call(context, {}, deps);
     expect(getExitCode()).toBe(1);
     expect(stderr.join("")).toContain("Error");
+  });
+
+  test("prints the kit's Error line on a GqlApiError", async () => {
+    listDatastreamsFn.mockImplementationOnce(() => {
+      throw new GqlApiError("Unauthorized", 401);
+    });
+
+    const { context, stdout, stderr, getExitCode } = createMockContext();
+    await list.call(context, {}, deps);
+    expect(getExitCode()).toBe(1);
+    expect(stderr.join("")).toBe("✗ Error: Unauthorized\n");
+    expect(stdout.join("")).toBe("");
+  });
+
+  test("prints json by default and for --json, with no other output", async () => {
+    const plain = createMockContext();
+    await list.call(plain.context, {}, deps);
+    const json = createMockContext();
+    await list.call(json.context, { json: true }, deps);
+    expect(plain.stdout.join("")).toBe(json.stdout.join(""));
+    expect(plain.stderr.join("")).toBe("");
+    expect(JSON.parse(plain.stdout.join(""))).toHaveLength(2);
+  });
+
+  test("prints a table with --format table and csv with --format csv", async () => {
+    const table = createMockContext();
+    await list.call(table.context, { format: "table" }, deps);
+    expect(table.stdout.join("")).toContain("Found 2 datastream(s):");
+    expect(table.stdout.join("")).toContain("Stream A");
+
+    const csv = createMockContext();
+    await list.call(csv.context, { format: "csv" }, deps);
+    expect(csv.stdout.join("").split("\n")[0]).toBe(
+      "id,name,description,disabled,directWrite",
+    );
+  });
+
+  test("an empty table says so, and an empty csv prints the header", async () => {
+    const table = createMockContext();
+    await list.call(table.context, { format: "table", match: "none" }, deps);
+    expect(table.stdout.join("")).toContain("No datastreams found.");
+
+    const csv = createMockContext();
+    await list.call(csv.context, { format: "csv", match: "none" }, deps);
+    expect(csv.stdout.join("")).toBe("id,name\n");
   });
 });

@@ -14,19 +14,20 @@ import { createMockContext, suppressAnsiColor } from "../test-helpers";
 suppressAnsiColor();
 
 /**
- * `list` routes that do not use the list kit yet. A route that migrates must be
- * removed from this list, and a route must not be added to it.
+ * `list` routes that stay off the list kit, each with the reason. A new list
+ * route must use the kit (`bun run new-command <resource> <command> --list`
+ * scaffolds one); it must not be added here.
  */
-export const UNMIGRATED_LIST_ROUTES: string[] = [
-  "apm environment list",
-  "apm service list",
-  "auth profile list",
-  "data-connection list",
-  "dataset correlation-tag list",
-  "datastream list",
-  "skill list",
-  "inbound-share table list",
-];
+export const EXEMPT_LIST_ROUTES: Record<string, string> = {
+  "auth profile list":
+    "Local profiles: the json is an object keyed by profile name, with custom lines.",
+  "dataset correlation-tag list":
+    "Positional <datasetId>, a json envelope with an optional note, a csv projection, a stderr note and a title line.",
+  "skill list":
+    "Two modes with different row shapes and columns, so the empty csv header differs by mode. Local validation errors have no `Error:` prefix. The remote table hint uses the page before `--match` filtering and only follows a non-empty table.",
+  "inbound-share table list":
+    "Three paths (tracked across shares, tracked in one share, untracked) with different columns. The untracked table ends with a `Track one with: ...` footer instead of a page hint. Validation and 404 lines have no `Error:` prefix.",
+};
 
 interface Entry {
   name: { original: string };
@@ -63,13 +64,56 @@ const KIT_ROUTES = [...LIST_ROUTES].filter(([, target]) =>
  * What a kit route needs for the shared checks below: the exact json and csv
  * for its `exampleRow`, and the header of an empty csv result. A route whose
  * pagination depends on its flags also lists `modes`, each a flag set and what
- * it resolves to.
+ * it resolves to. A route whose spec has a `json` hook also gives `emptyJson`.
  */
 interface Fixture {
   json: string;
   csv: string;
   emptyCsv: string;
+  /** The json of an empty result; required exactly when the spec has a `json` hook. */
+  emptyJson?: string;
   modes?: { name: string; flags: Partial<ListKitFlags>; paginates: boolean }[];
+}
+
+const APM_INTERVAL = {
+  startTime: "2026-07-03T00:00:00.000Z",
+  endTime: "2026-07-03T01:00:00.000Z",
+};
+
+const APM_SERVICE = {
+  serviceName: "checkout",
+  environment: "prod",
+  serviceNamespace: null,
+  type: null,
+  language: null,
+  redMetrics: {
+    interval: APM_INTERVAL,
+    invocationRatePerSecond: 12.5,
+    errorRatePerSecond: 0.1,
+    durationP95Seconds: 0.234,
+  },
+  related: { correlationTags: {}, metrics: [] },
+};
+
+const APM_ENVIRONMENT = {
+  environment: "prod",
+  serviceNamespaces: ["shop", "payments"],
+  truncated: false,
+};
+
+/** The whole APM response, which is what `--json` prints for the APM lists. */
+function apmJson(rows: object, totalCount: number): string {
+  return (
+    JSON.stringify(
+      {
+        interval: APM_INTERVAL,
+        ...rows,
+        meta: { totalCount, limit: 100, offset: 0 },
+      },
+      null,
+      2,
+    ) + "\n"
+  );
 }
 
 const FIXTURES: Record<string, Fixture> = {
@@ -460,6 +504,72 @@ const FIXTURES: Record<string, Fixture> = {
     ),
     emptyCsv: "name,values\n",
   },
+  "apm service list": {
+    json: apmJson({ services: [APM_SERVICE] }, 1),
+    emptyJson: apmJson({ services: [] }, 0),
+    csv: [
+      "serviceName,environment,serviceNamespace,type,language,redMetrics,related",
+      'checkout,prod,,,,"{""interval"":{""startTime"":""2026-07-03T00:00:00.000Z"",""endTime"":""2026-07-03T01:00:00.000Z""},""invocationRatePerSecond"":12.5,""errorRatePerSecond"":0.1,""durationP95Seconds"":0.234}","{""correlationTags"":{},""metrics"":[]}"',
+      "",
+    ].join("\n"),
+    emptyCsv:
+      "serviceName,environment,serviceNamespace,type,language,invocationRatePerSecond,errorRatePerSecond,durationP95Seconds\n",
+    modes: [{ name: "default", flags: {}, paginates: true }],
+  },
+  "apm environment list": {
+    json: apmJson({ environments: [APM_ENVIRONMENT] }, 1),
+    emptyJson: apmJson({ environments: [] }, 0),
+    csv: [
+      "environment,serviceNamespaces,truncated",
+      'prod,"[""shop"",""payments""]",false',
+      "",
+    ].join("\n"),
+    emptyCsv: "environment,serviceNamespaces,truncated\n",
+    modes: [{ name: "default", flags: {}, paginates: true }],
+  },
+  "datastream list": {
+    json: [
+      "[",
+      "  {",
+      '    "id": "41000700",',
+      '    "name": "checkout",',
+      '    "description": "Checkout service",',
+      '    "disabled": false,',
+      '    "directWrite": null',
+      "  }",
+      "]",
+      "",
+    ].join("\n"),
+    csv: [
+      "id,name,description,disabled,directWrite",
+      "41000700,checkout,Checkout service,false,",
+      "",
+    ].join("\n"),
+    emptyCsv: "id,name\n",
+    emptyJson: "[]\n",
+  },
+  "data-connection list": {
+    json: [
+      "[",
+      "  {",
+      '    "id": "41000800",',
+      '    "name": "aws-prod",',
+      '    "workspaceId": "41000001",',
+      '    "moduleID": "observeinc/connection/aws",',
+      '    "version": "1.0.0",',
+      '    "datasources": []',
+      "  }",
+      "]",
+      "",
+    ].join("\n"),
+    csv: [
+      "id,name,workspaceId,moduleID,version,datasources",
+      "41000800,aws-prod,41000001,observeinc/connection/aws,1.0.0,[]",
+      "",
+    ].join("\n"),
+    emptyCsv: "id,name\n",
+    emptyJson: "[]\n",
+  },
   "tag-value list": {
     json: [
       "[",
@@ -484,21 +594,44 @@ describe("list route enumeration", () => {
     expect(LIST_ROUTES.size).toBeGreaterThan(10);
   });
 
-  test("every list route uses the list kit or is listed as unmigrated", () => {
+  test("every list route is on the kit or in EXEMPT_LIST_ROUTES", () => {
     const missing = [...LIST_ROUTES.keys()].filter(
       (route) =>
         !isListKitCommand(LIST_ROUTES.get(route)) &&
-        !UNMIGRATED_LIST_ROUTES.includes(route),
+        !(route in EXEMPT_LIST_ROUTES),
     );
     expect(missing).toEqual([]);
   });
 
-  test("UNMIGRATED_LIST_ROUTES holds only real routes that are not on the kit", () => {
-    const stale = UNMIGRATED_LIST_ROUTES.filter(
+  test("EXEMPT_LIST_ROUTES is pinned to four routes", () => {
+    expect(Object.keys(EXEMPT_LIST_ROUTES).sort()).toEqual([
+      "auth profile list",
+      "dataset correlation-tag list",
+      "inbound-share table list",
+      "skill list",
+    ]);
+    for (const reason of Object.values(EXEMPT_LIST_ROUTES)) {
+      expect(reason.length).toBeGreaterThan(20);
+    }
+  });
+
+  test("EXEMPT_LIST_ROUTES holds only real routes that are not on the kit", () => {
+    const stale = Object.keys(EXEMPT_LIST_ROUTES).filter(
       (route) =>
         !LIST_ROUTES.has(route) || isListKitCommand(LIST_ROUTES.get(route)),
     );
     expect(stale).toEqual([]);
+  });
+
+  test("the APM, datastream and data-connection lists are on the kit", () => {
+    const routes = KIT_ROUTES.map(([route]) => route);
+    const missing = [
+      "apm environment list",
+      "apm service list",
+      "data-connection list",
+      "datastream list",
+    ].filter((route) => !routes.includes(route));
+    expect(missing).toEqual([]);
   });
 
   test("the dataset, dashboard and inbound-share lists are on the kit", () => {
@@ -528,9 +661,34 @@ describe("list route enumeration", () => {
     expect(missing).toEqual([]);
   });
 
-  test("every kit route has a fixture, and every fixture a kit route", () => {
+  test("every kit route has a fixture, and every fixture a kit route", async () => {
     const kit = KIT_ROUTES.map(([route]) => route).sort();
-    expect(kit.filter((route) => !(route in FIXTURES))).toEqual([]);
+    const missing = kit.filter((route) => !(route in FIXTURES));
+    if (missing.length > 0) {
+      // Print what the route produces now, to paste into FIXTURES once checked.
+      const lines: string[] = [];
+      for (const route of missing) {
+        const command = LIST_ROUTES.get(route);
+        const spec = getListSpec(command);
+        if (!command || !spec) continue;
+        const page = { rows: [spec.exampleRow as unknown], total: 1 };
+        const empty = { rows: [], total: 0 };
+        const json = await runWithPage(command, page, { json: true });
+        const csv = await runWithPage(command, page, { format: "csv" });
+        const emptyCsv = await runWithPage(command, empty, { format: "csv" });
+        lines.push(
+          `${route} has no entry in FIXTURES. Check these, then add them:`,
+          `  json: ${JSON.stringify(json.stdout)}`,
+          `  csv: ${JSON.stringify(csv.stdout)}`,
+          `  emptyCsv: ${JSON.stringify(emptyCsv.stdout)}`,
+        );
+        if (spec.json) {
+          const emptyJson = await runWithPage(command, empty, { json: true });
+          lines.push(`  emptyJson: ${JSON.stringify(emptyJson.stdout)}`);
+        }
+      }
+      throw new Error(lines.join("\n"));
+    }
     expect(Object.keys(FIXTURES).filter((r) => !kit.includes(r))).toEqual([]);
   });
 });
@@ -566,6 +724,16 @@ async function runWithPage(
     stderr: ctx.stderr.join(""),
     exitCode: ctx.getExitCode(),
   };
+}
+
+/** What `--json` prints for `rows`, as the spec defines it. */
+function jsonFor(
+  spec: NonNullable<ReturnType<typeof getListSpec>>,
+  rows: unknown[],
+): string {
+  if (!spec.json) return JSON.stringify(rows, null, 2) + "\n";
+  const page = { rows, envelope: spec.exampleEnvelope?.(rows) };
+  return JSON.stringify(spec.json({ rows, page, flags: {} }), null, 2) + "\n";
 }
 
 const NEXT_HINT =
@@ -638,14 +806,30 @@ function describeKitRoute(route: string, command: unknown, fixture: Fixture) {
       expect(out.exitCode).toBeUndefined();
     });
 
-    test("empty json is []", async () => {
+    test("empty json is [] unless the route's json hook says otherwise", async () => {
       const out = await runWithPage(
         command,
         { rows: [], total: 0 },
         { ...anyMode, json: true },
       );
-      expect(out.stdout).toBe("[]\n");
+      expect(out.stdout).toBe(fixture.emptyJson ?? "[]\n");
       expect(out.exitCode).toBeUndefined();
+    });
+
+    test("emptyJson is given exactly when the spec has a json hook", () => {
+      expect(fixture.emptyJson !== undefined).toBe(spec.json !== undefined);
+    });
+
+    test("a json default prints the same with no flag as with --json", async () => {
+      if (spec.defaultFormat === undefined) return;
+      expect(spec.defaultFormat).toBe("json");
+      const page = { rows: [example], total: 1 };
+      const plain = await runWithPage(command, page, { ...anyMode });
+      const json = await runWithPage(command, page, { ...anyMode, json: true });
+      expect(plain).toEqual(json);
+      expect(plain.stdout).toBe(fixture.json);
+      const empty = await runWithPage(command, { rows: [], total: 0 }, {});
+      expect(empty.stdout).toBe(fixture.emptyJson ?? "[]\n");
     });
 
     for (const mode of modes ?? []) {
@@ -659,9 +843,7 @@ function describeKitRoute(route: string, command: unknown, fixture: Fixture) {
               json: true,
             });
             expect(json.stderr).toBe(NEXT_HINT);
-            expect(json.stdout).toBe(
-              JSON.stringify([example, example], null, 2) + "\n",
-            );
+            expect(json.stdout).toBe(jsonFor(spec, [example, example]));
             const csv = await runWithPage(command, full, {
               ...mode.flags,
               format: "csv",
@@ -688,7 +870,7 @@ function describeKitRoute(route: string, command: unknown, fixture: Fixture) {
               { rows: [], total: 7 },
               { ...mode.flags, json: true, offset: 50 },
             );
-            expect(json.stdout).toBe("[]\n");
+            expect(json.stdout).toBe(fixture.emptyJson ?? "[]\n");
             expect(json.stderr).toBe(hint);
             expect(json.exitCode).toBeUndefined();
             const csv = await runWithPage(
@@ -750,15 +932,22 @@ function describeKitRoute(route: string, command: unknown, fixture: Fixture) {
 
     test("has the format and limit flags, and --offset only when it paginates", () => {
       const flags = flagsOf(command);
-      for (const flag of ["format", "json", "limit"]) {
+      const aliases = (command as { parameters: { aliases: object } })
+        .parameters.aliases;
+      for (const flag of ["format", "json"]) {
         expect(flags).toHaveProperty(flag);
       }
       expect(Object.keys(flags).includes("offset")).toBe(
         spec.paginate !== "none",
       );
-      expect(
-        (command as { parameters: { aliases: object } }).parameters.aliases,
-      ).toHaveProperty("l", "limit");
+      if (spec.defaultLimit === undefined) {
+        // A route that fetches everything has no limit to take.
+        expect(flags).not.toHaveProperty("limit");
+        expect(aliases).not.toHaveProperty("l");
+      } else {
+        expect(flags).toHaveProperty("limit");
+        expect(aliases).toHaveProperty("l", "limit");
+      }
     });
   });
 }
@@ -796,13 +985,22 @@ const LIMITS: Record<
   "tag-value list": { max: 100, default: 25, fractional: true },
 };
 
+/** Routes with their own `--limit` parser, which accepts 1 to 100000 whole numbers. */
+const APM_ROUTES = ["apm environment list", "apm service list"];
+const APM_LIMIT_MESSAGE = "--limit must be an integer between 1 and 100000.";
+
+/** Routes that fetch everything: no `--limit`, no `-l`, no `--offset`. */
+const NO_LIMIT_ROUTES = ["data-connection list", "datastream list"];
+
 /** Routes that never took `--offset`. */
 const NO_OFFSET = ["tag list", "tag-key list", "tag-value list"];
 
 describe("list flag parsing", () => {
   test("every kit route has its limits pinned", () => {
     const kit = KIT_ROUTES.map(([route]) => route).sort();
-    expect(Object.keys(LIMITS).sort()).toEqual(kit);
+    expect(
+      [...Object.keys(LIMITS), ...APM_ROUTES, ...NO_LIMIT_ROUTES].sort(),
+    ).toEqual(kit);
   });
 
   for (const [route, command] of KIT_ROUTES) {
@@ -855,6 +1053,79 @@ describe("list flag parsing", () => {
       });
     });
   }
+
+  describe("apm lists", () => {
+    for (const route of APM_ROUTES) {
+      const command = LIST_ROUTES.get(route)!;
+
+      async function accept(argv: string[]) {
+        const seen: { limit?: number }[] = [];
+        const probe = defineListCommand({
+          ...getListSpec(command)!,
+          experimental: false,
+          deps: {},
+          fetchPage: (_query: unknown, flags: ListKitFlags) => {
+            seen.push({ limit: flags.limit });
+            return Promise.resolve({ rows: [] });
+          },
+        });
+        const ctx = createMockContext();
+        await run(buildApplication(probe, { name: "t" }), argv, ctx.context);
+        return { seen, stderr: ctx.stderr.join("") };
+      }
+
+      test(`${route}: an omitted --limit stays undefined`, async () => {
+        expect((await accept([])).seen).toEqual([{ limit: undefined }]);
+        expect((await accept(["--limit", "7"])).seen).toEqual([{ limit: 7 }]);
+        expect((await accept(["-l", "100000"])).seen).toEqual([
+          { limit: 100000 },
+        ]);
+      });
+
+      test(`${route}: the request carries no limit unless one was given`, async () => {
+        const requests: { limit?: number; offset?: number }[] = [];
+        const spec = getListSpec(command)!;
+        const deps = {
+          loadConfig: () => ({}),
+          listApmServices: (params: object) => {
+            requests.push(params);
+            return Promise.resolve(spec.exampleEnvelope?.([]));
+          },
+          listApmEnvironments: (params: object) => {
+            requests.push(params);
+            return Promise.resolve(spec.exampleEnvelope?.([]));
+          },
+        };
+        for (const flags of [{}, { limit: 7, offset: 3 }]) {
+          await createListRunner(spec).call(
+            createMockContext().context,
+            flags,
+            deps,
+          );
+        }
+        expect(requests[0]?.limit).toBeUndefined();
+        expect(requests[0]?.offset).toBeUndefined();
+        expect(requests[1]?.limit).toBe(7);
+        expect(requests[1]?.offset).toBe(3);
+      });
+    }
+  });
+
+  describe("routes that fetch everything", () => {
+    for (const route of NO_LIMIT_ROUTES) {
+      test(`${route}: has no --limit, -l or --offset`, () => {
+        const command = LIST_ROUTES.get(route)!;
+        const flags = flagsOf(command);
+        expect(flags).not.toHaveProperty("limit");
+        expect(flags).not.toHaveProperty("offset");
+        expect(flags).toHaveProperty("format");
+        expect(flags).toHaveProperty("json");
+        expect(
+          (command as { parameters: { aliases: object } }).parameters.aliases,
+        ).not.toHaveProperty("l");
+      });
+    }
+  });
 
   describe("rejected arguments, through the real app", () => {
     const realFetch = globalThis.fetch;
@@ -926,6 +1197,39 @@ describe("list flag parsing", () => {
 
         for (const [name, argv, expected] of cases) {
           test(`rejects ${name}`, async () => {
+            const out = await reject(route, argv);
+            expect(out.stderr).toContain(expected);
+            expect(out.exitCode ?? 0).not.toBe(0);
+            expect(out.stdout).toBe("");
+            expect(fetchCalls).toBe(0);
+          });
+        }
+      });
+    }
+
+    for (const route of APM_ROUTES) {
+      describe(route, () => {
+        for (const bad of ["0", "2.5", "100001", "abc"]) {
+          test(`rejects --limit ${bad}`, async () => {
+            const out = await reject(route, ["--limit", bad]);
+            expect(out.stderr).toContain(APM_LIMIT_MESSAGE);
+            expect(out.exitCode ?? 0).not.toBe(0);
+            expect(out.stdout).toBe("");
+            expect(fetchCalls).toBe(0);
+          });
+        }
+      });
+    }
+
+    for (const route of NO_LIMIT_ROUTES) {
+      describe(route, () => {
+        const cases: [string, string[], string][] = [
+          ["--limit 2", ["--limit", "2"], "No flag registered for --limit"],
+          ["-l 2", ["-l", "2"], "-l"],
+          ["--offset 1", ["--offset", "1"], "No flag registered for --offset"],
+        ];
+        for (const [name, argv, expected] of cases) {
+          test(`rejects ${name} as an unknown flag`, async () => {
             const out = await reject(route, argv);
             expect(out.stderr).toContain(expected);
             expect(out.exitCode ?? 0).not.toBe(0);
