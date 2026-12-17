@@ -126,10 +126,11 @@ Cover at minimum:
   treat `--json` as a substitute for `--format json` coverage.
 - Each flag-validation error your command defines
 
-A list-kit command also needs a `FIXTURES` entry in
+A list-kit command, whatever its name, also needs a `FIXTURES` entry in
 `src/commands/list-commands.test.ts`: the exact json, csv and empty csv for its
 `exampleRow`. The shared checks run on it; when the entry is missing, the test
-failure prints the strings the route produces now.
+failure prints the strings the route produces now. Its `--limit` bounds go in
+`LIMITS` in the same file (a command with no limit goes in `NO_LIMIT_ROUTES`).
 
 ## Local verification
 

@@ -92,8 +92,7 @@ src/
     ├── experimental.ts # Experimental-command feature (env gate, badge, hide)
     └── format-error.ts # Error formatting
 
-scripts/
-└── new-command.ts      # `bun run new-command`: scaffold a command (see "Adding or changing a command")
+scripts/                # Build, release and tooling scripts; `bun run new-command` scaffolds a command (see "Adding or changing a command")
 ```
 
 ### Adding or changing a command
@@ -127,8 +126,10 @@ that fetches everything). Do not add a parallel output path in the command.
 `src/commands/list-commands.test.ts` enforces this. Every `list` route must
 use the kit or be in `EXEMPT_LIST_ROUTES`, which pins the exempt routes and
 gives the reason for each. Add a route there only with a reason the kit cannot
-cover. A kit route also needs a `FIXTURES` entry (its exact json and csv);
-when it is missing, the test failure prints the strings the route produces.
+cover. Every kit command, whatever its name, also needs a `FIXTURES` entry (its
+exact json and csv) and a `LIMITS` entry (its `--limit` bounds); when a
+`FIXTURES` entry is missing, the test failure prints the strings the route
+produces.
 
 ### REST-Backed List Commands
 
