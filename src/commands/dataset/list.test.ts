@@ -473,3 +473,60 @@ describe("dataset list paging", () => {
     expect(getExitCode()).toBe(1);
   });
 });
+
+describe("dataset list — machine-readable output", () => {
+  test("csv ends with exactly one LF", async () => {
+    const { context, stdout } = createMockContext();
+    const { deps: pageDeps } = pagedDeps([
+      envelope([datasetStub("1", "logs")], 1),
+    ]);
+    await list.call(context, { limit: 10, format: "csv" }, pageDeps);
+    const out = stdout.join("");
+    expect(out.endsWith("\n")).toBe(true);
+    expect(out.endsWith("\n\n")).toBe(false);
+    expect(out.split("\n")[1]?.startsWith("1,logs,Table,")).toBe(true);
+  });
+
+  test("an empty csv result is the header row", async () => {
+    const { context, stdout, getExitCode } = createMockContext();
+    const { deps: pageDeps } = pagedDeps([envelope([], 0)]);
+    await list.call(context, { limit: 10, format: "csv" }, pageDeps);
+    const out = stdout.join("");
+    expect(out.startsWith("id,label,kind,description,")).toBe(true);
+    expect(out.split("\n")).toHaveLength(2);
+    expect(getExitCode()).toBeUndefined();
+  });
+
+  test("the next-page hint goes to stderr in json and csv", async () => {
+    for (const flags of [{ json: true }, { format: "csv" as const }]) {
+      const { context, stdout, stderr } = createMockContext();
+      const { deps: pageDeps } = pagedDeps([
+        {
+          datasets: datasetStubs(2),
+          meta: { totalCount: 9, limit: 2, hasMore: true, nextOffset: 2 },
+        },
+      ]);
+      await list.call(context, { limit: 2, ...flags }, pageDeps);
+      expect(stdout.join("")).not.toContain("More results");
+      expect(stderr.join("")).toBe(
+        "More results may be available. Use --offset 2 to see the next page.\n",
+      );
+    }
+  });
+
+  test("an offset past the end prints an empty result and exits 0", async () => {
+    const { context, stdout, stderr, getExitCode } = createMockContext();
+    const { deps: pageDeps } = pagedDeps([
+      {
+        datasets: [],
+        meta: { totalCount: 5, limit: 10, hasMore: false, nextOffset: null },
+      },
+    ]);
+    await list.call(context, { limit: 10, offset: 50, json: true }, pageDeps);
+    expect(stdout.join("")).toBe("[]\n");
+    expect(stderr.join("")).toBe(
+      "Offset 50 is past the end of the results (5 total).\n",
+    );
+    expect(getExitCode()).toBeUndefined();
+  });
+});

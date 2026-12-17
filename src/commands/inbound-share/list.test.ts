@@ -53,4 +53,52 @@ describe("inbound-share list", () => {
     const payload = JSON.parse(stdout.join("")) as { id: string }[];
     expect(payload[0]!.id).toBe("41000100");
   });
+
+  test("csv ends with exactly one LF", async () => {
+    const { context, stdout } = createMockContext();
+    await list.call(context, { format: "csv", limit: 100 }, deps);
+    const out = stdout.join("");
+    expect(out.endsWith("\n")).toBe(true);
+    expect(out.endsWith("\n\n")).toBe(false);
+    expect(out.split("\n")).toHaveLength(3);
+  });
+
+  test("an empty csv result is the header row", async () => {
+    listFn.mockImplementationOnce(() =>
+      Promise.resolve({ shares: [], meta: { totalCount: 0 } }),
+    );
+    const { context, stdout } = createMockContext();
+    await list.call(context, { format: "csv", limit: 100 }, deps);
+    expect(stdout.join("")).toBe(
+      "id,label,shareName,providerAccount,tableCount,providerType,status,createdBy,createdAt,updatedBy,updatedAt\n",
+    );
+  });
+
+  test("the next-page hint goes to stderr in json", async () => {
+    listFn.mockImplementationOnce(() =>
+      Promise.resolve({
+        shares: [shareStub(), shareStub({ id: "41000101" })],
+        meta: { totalCount: 9 },
+      }),
+    );
+    const { context, stdout, stderr } = createMockContext();
+    await list.call(context, { json: true, limit: 2 }, deps);
+    expect(stdout.join("")).not.toContain("More results");
+    expect(stderr.join("")).toBe(
+      "More results may be available. Use --offset 2 to see the next page.\n",
+    );
+  });
+
+  test("an offset past the end prints an empty result and exits 0", async () => {
+    listFn.mockImplementationOnce(() =>
+      Promise.resolve({ shares: [], meta: { totalCount: 3 } }),
+    );
+    const { context, stdout, stderr, getExitCode } = createMockContext();
+    await list.call(context, { json: true, limit: 10, offset: 50 }, deps);
+    expect(stdout.join("")).toBe("[]\n");
+    expect(stderr.join("")).toBe(
+      "Offset 50 is past the end of the results (3 total).\n",
+    );
+    expect(getExitCode()).toBeUndefined();
+  });
 });

@@ -296,3 +296,57 @@ describe("dashboard list — error handling", () => {
     expect(stderr.join("")).toContain("upstream unavailable");
   });
 });
+
+describe("dashboard list — machine-readable output", () => {
+  test("csv ends with exactly one LF", async () => {
+    const { context, stdout } = createMockContext();
+    await list.call(context, { limit: 100, format: "csv" }, deps);
+    const out = stdout.join("");
+    expect(out.endsWith("\n")).toBe(true);
+    expect(out.endsWith("\n\n")).toBe(false);
+    expect(out.split("\n")).toHaveLength(3);
+  });
+
+  test("an empty csv result is the header row", async () => {
+    listDashboardsFn.mockImplementationOnce((args: ListArgs) => {
+      lastListArgs = args;
+      return Promise.resolve(listEnvelope([]));
+    });
+    const { context, stdout } = createMockContext();
+    await list.call(context, { limit: 100, format: "csv" }, deps);
+    expect(stdout.join("")).toBe(
+      "id,name,description,visibility,createdAt,updatedAt,schemaVersion,createdBy,updatedBy,managedBy,objectTags,opalVersion,definition\n",
+    );
+  });
+
+  test("the next-page hint goes to stderr in json", async () => {
+    listDashboardsFn.mockImplementationOnce((args: ListArgs) => {
+      lastListArgs = args;
+      return Promise.resolve(
+        listEnvelope([dashboardStub({ id: "1" }), dashboardStub({ id: "2" })], {
+          totalCount: 10,
+        }),
+      );
+    });
+    const { context, stdout, stderr } = createMockContext();
+    await list.call(context, { limit: 2, json: true }, deps);
+    expect(stdout.join("")).not.toContain("More results");
+    expect(stderr.join("")).toBe(
+      "More results may be available. Use --offset 2 to see the next page.\n",
+    );
+  });
+
+  test("an offset past the end prints an empty result and exits 0", async () => {
+    listDashboardsFn.mockImplementationOnce((args: ListArgs) => {
+      lastListArgs = args;
+      return Promise.resolve(listEnvelope([], { totalCount: 5 }));
+    });
+    const { context, stdout, stderr, getExitCode } = createMockContext();
+    await list.call(context, { limit: 10, offset: 50, json: true }, deps);
+    expect(stdout.join("")).toBe("[]\n");
+    expect(stderr.join("")).toBe(
+      "Offset 50 is past the end of the results (5 total).\n",
+    );
+    expect(getExitCode()).toBeUndefined();
+  });
+});
