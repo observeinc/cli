@@ -41,7 +41,7 @@ function without(flag: string): string[] {
 
 // Every command that spreads `serviceIdentityFlags` is checked against the
 // same rules.
-describe.each([["service-alert"]])(
+describe.each([["service-alert"], ["service-monitor"]])(
   "apm %s list shared service-identity flags",
   (command) => {
     test.each([
