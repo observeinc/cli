@@ -1053,6 +1053,42 @@ describe("dataset list — hints in json and csv", () => {
     expect(stderr.join("")).toBe("");
   });
 
+  test("a full final page from a server without hasMore gets no hint", async () => {
+    for (const flags of [{ json: true }, { format: "csv" as const }]) {
+      const { context, stderr } = createMockContext();
+      const { deps: pageDeps } = pagedDeps([
+        { datasets: datasetStubs(2, 0), meta: { totalCount: 2, limit: 2 } },
+      ]);
+      await list.call(context, { limit: 2, ...flags }, pageDeps);
+      expect(stderr.join("")).toBe("");
+    }
+  });
+
+  test("a full page below the total from a server without hasMore still gets a hint", async () => {
+    const { context, stderr } = createMockContext();
+    const { deps: pageDeps } = pagedDeps([
+      { datasets: datasetStubs(2, 0), meta: { totalCount: 5, limit: 2 } },
+    ]);
+    await list.call(context, { limit: 2, json: true }, pageDeps);
+    expect(stderr.join("")).toBe(
+      "More results may be available. Use --offset 2 to see the next page.\n",
+    );
+  });
+
+  test("an empty page that carries a cursor keeps the cursor hint in json", async () => {
+    const { context, stderr } = createMockContext();
+    const { deps: pageDeps } = pagedDeps([
+      {
+        datasets: [],
+        meta: { totalCount: 9, limit: 2, hasMore: true, nextOffset: 4 },
+      },
+    ]);
+    await list.call(context, { limit: 2, offset: 2, json: true }, pageDeps);
+    expect(stderr.join("")).toBe(
+      "More results may be available. Use --offset 4 to see the next page.\n",
+    );
+  });
+
   test("a server cursor wins over the total", async () => {
     const { context, stderr } = createMockContext();
     const { deps: pageDeps } = pagedDeps([
@@ -1089,5 +1125,23 @@ describe("dataset list — --limit", () => {
     for (const bad of ["0", "0.5", "1001", "abc", ""]) {
       expect(() => parse(bad)).toThrow("Limit must be between 1 and 1000");
     }
+  });
+});
+
+describe("dataset list — an empty table page", () => {
+  test("prints only the empty message, even when the page carries a cursor", async () => {
+    const { context, stdout, stderr } = createMockContext();
+    const { deps: pageDeps } = pagedDeps([
+      {
+        datasets: [],
+        meta: { totalCount: 9, limit: 2, hasMore: true, nextOffset: 4 },
+      },
+    ]);
+    await list.call(context, { limit: 2, offset: 2 }, pageDeps);
+    const out = stdout.join("");
+    expect(out).toContain("No datasets found.");
+    expect(out).not.toContain("More results");
+    expect(out).not.toContain("--offset");
+    expect(stderr.join("")).toBe("");
   });
 });

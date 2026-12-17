@@ -166,6 +166,8 @@ async function fetchPage(
   let pageOffset = query.offset;
   let nextPageOffset: number | undefined;
   let lastHasMore: boolean | undefined;
+  // The next offset the server itself gave, as opposed to the fullness guess.
+  let serverCursor: number | undefined;
   let semanticCap = false;
   let failedPage: { offset: number; error: unknown } | undefined;
   for (let pageIndex = 0; datasets.length < query.limit; pageIndex++) {
@@ -184,12 +186,18 @@ async function fetchPage(
       if (pageIndex === 0) throw error;
       failedPage = { offset: pageOffset, error };
       nextPageOffset = undefined;
+      serverCursor = undefined;
       break;
     }
     if (pageIndex === 0) totalCount = response.meta.totalCount;
     datasets.push(...response.datasets);
 
-    lastHasMore = readPagingMeta(response.meta).hasMore;
+    const paging = readPagingMeta(response.meta);
+    lastHasMore = paging.hasMore;
+    serverCursor =
+      paging.hasMore && paging.nextOffset != null
+        ? paging.nextOffset
+        : undefined;
     nextPageOffset = offsetAfterPage({
       meta: response.meta,
       pageOffset,
@@ -200,6 +208,7 @@ async function fetchPage(
     if (flags.query != null && nextPageOffset > MAX_SEMANTIC_OFFSET) {
       // No --offset hint: semantic search returns 400 past this offset.
       nextPageOffset = undefined;
+      serverCursor = undefined;
       semanticCap = true;
       break;
     }
@@ -212,15 +221,17 @@ async function fetchPage(
     // only surface a true population total when the API reports one.
     total: totalCount >= 0 ? totalCount : undefined,
     // The table hint has always followed `nextPageOffset`, which falls back to
-    // page fullness for servers without `meta.hasMore`.
-    tableNextOffset: nextPageOffset ?? null,
+    // page fullness for servers without `meta.hasMore`. It was never shown
+    // when no rows were listed.
+    tableNextOffset: datasets.length === 0 ? null : (nextPageOffset ?? null),
     // Json and csv follow a real server cursor. Only a server without
-    // `meta.hasMore` leaves the kit to work the next page out from the total.
-    // The semantic search cap and a failed page never get a hint.
+    // `meta.hasMore` leaves the kit to work the next page out from the total
+    // and the rows listed, instead of from page fullness. The semantic search
+    // cap and a failed page never get a hint.
     nextOffset:
       failedPage || semanticCap
         ? null
-        : (nextPageOffset ?? (lastHasMore === undefined ? undefined : null)),
+        : (serverCursor ?? (lastHasMore === undefined ? undefined : null)),
   };
   if (failedPage) {
     const remaining = query.limit - datasets.length;

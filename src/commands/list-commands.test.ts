@@ -221,7 +221,11 @@ interface Page {
   nextOffset?: number | null;
 }
 
-/** Run a kit command with `fetchPage` replaced by a stub returning `page`. */
+/**
+ * Run a kit command with `fetchPage` replaced by a stub returning `page`. The
+ * page size is 2 through the spec's default, so `flags.limit` stays unset
+ * unless the caller passes one.
+ */
 async function runWithPage(
   command: unknown,
   page: Page,
@@ -231,10 +235,11 @@ async function runWithPage(
   if (!spec) throw new Error("not a kit command");
   const runner = createListRunner({
     ...spec,
+    defaultLimit: 2,
     fetchPage: () => Promise.resolve(page),
   });
   const ctx = createMockContext();
-  await runner.call(ctx.context, { limit: 2, ...flags });
+  await runner.call(ctx.context, flags);
   return {
     stdout: ctx.stdout.join(""),
     stderr: ctx.stderr.join(""),
@@ -392,13 +397,24 @@ function describeKitRoute(route: string, command: unknown, fixture: Fixture) {
             }
           });
 
-          test("an offset past the end prints no hint", async () => {
+          test("an empty page prints no hint", async () => {
             const out = await runWithPage(
               command,
               { rows: [], total: 7 },
               { ...mode.flags, json: true },
             );
             expect(out.stderr).toBe("");
+          });
+
+          test("an explicit local --offset is rejected", async () => {
+            const out = await runWithPage(
+              command,
+              { rows: [example], total: 1 },
+              { ...mode.flags, json: true, offset: 5 },
+            );
+            expect(out.exitCode).toBe(1);
+            expect(out.stderr).toContain("--offset is not supported");
+            expect(out.stdout).toBe("");
           });
         }
       });
@@ -477,6 +493,32 @@ describeKitRoute(
   defineListCommand({
     ...syntheticSpec,
     paginate: (flags) => (flags.remote ? "offset" : "none"),
+  }),
+  {
+    ...SYNTHETIC_FIXTURE_BASE,
+    modes: [
+      { name: "local", flags: {}, paginates: false },
+      {
+        name: "remote",
+        flags: { remote: true } as Partial<ListKitFlags>,
+        paginates: true,
+      },
+    ],
+  },
+);
+
+// A route can refuse an explicit --limit in a mode that ignores it. The shared
+// checks must not add one of their own to such a mode.
+describeKitRoute(
+  "synthetic rejects an explicit local --limit",
+  defineListCommand({
+    ...syntheticSpec,
+    paginate: (flags) => (flags.remote ? "offset" : "none"),
+    validate: (flags) => {
+      if (!flags.remote && flags.limit !== undefined) {
+        throw new Error("--limit needs --remote");
+      }
+    },
   }),
   {
     ...SYNTHETIC_FIXTURE_BASE,
