@@ -1,6 +1,7 @@
 import { defineCommand } from "../../lib/stricli-wrappers";
 import chalk from "chalk";
 import type { LocalContext } from "../../context";
+import { IngestTokenRoutingMode } from "../../rest/generated";
 import { getIngestToken } from "../../rest/ingest-token/get-ingest-token";
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
@@ -56,6 +57,10 @@ export async function view(
       name: token.name,
       description: token.description || "-",
       status: token.disabled ? "disabled" : "enabled",
+      routingMode:
+        token.routingMode === IngestTokenRoutingMode.LegacyDirect
+          ? `${token.routingMode} (upgrade in progress)`
+          : token.routingMode,
       createdBy: token.createdBy.label ?? token.createdBy.id,
       createdAt: token.createdAt,
       updatedBy: token.updatedBy.label ?? token.updatedBy.id,
