@@ -815,6 +815,7 @@ function searchedSpec(page: ListPage<Item, Searched>) {
       );
     },
     exampleEnvelope: () => ({ numSearched: 5 }),
+    json: undefined,
   };
   return spec;
 }
@@ -967,3 +968,264 @@ describe("table hint compatibility", () => {
     expect(out.stderr).toBe(`${MORE} 3 to see the next page.\n`);
   });
 });
+
+describe("defaultFormat", () => {
+  test("is table when the spec does not set it", async () => {
+    const { spec } = makeSpec({ rows: ITEMS, total: 2 });
+    expect((await run(spec)).stdout).toContain("Found 2 item(s)");
+  });
+
+  test("a json default prints json with no format flag, like --json", async () => {
+    const { spec } = makeSpec(
+      { rows: ITEMS, total: 2 },
+      { defaultFormat: "json" },
+    );
+    const plain = await run(spec);
+    const json = await run(spec, { json: true });
+    expect(plain.stdout).toBe(JSON.stringify(ITEMS, null, 2) + "\n");
+    expect(plain).toEqual(json);
+  });
+
+  test("a json default mutes status lines and the empty-result warning", async () => {
+    const { spec } = makeSpec(
+      { rows: [], total: 0 },
+      { defaultFormat: "json" },
+    );
+    const out = await run(spec);
+    expect(out.stdout).toBe("[]\n");
+    expect(out.stderr).toBe("");
+  });
+
+  test("--format table and --format csv override it", async () => {
+    const { spec } = makeSpec(
+      { rows: ITEMS, total: 2 },
+      { defaultFormat: "json" },
+    );
+    expect((await run(spec, { format: "table" })).stdout).toContain(
+      "Found 2 item(s)",
+    );
+    expect((await run(spec, { format: "csv" })).stdout).toStartWith(
+      "id,name,tags,note\n",
+    );
+  });
+
+  test("--json still wins over --format table", async () => {
+    const { spec } = makeSpec(
+      { rows: ITEMS, total: 2 },
+      { defaultFormat: "json" },
+    );
+    const out = await run(spec, { json: true, format: "table" });
+    expect(out.stdout).toBe(JSON.stringify(ITEMS, null, 2) + "\n");
+  });
+});
+
+describe("json hook", () => {
+  interface Wrapped {
+    items: Item[];
+    note: string;
+  }
+
+  function wrappedSpec(page: ListPage<Item, Wrapped>) {
+    const seen: {
+      rows: Item[];
+      page: ListPage<Item, Wrapped>;
+      flags: object;
+    }[] = [];
+    const spec: ListCommandSpec<Item, Flags, object, Wrapped> = {
+      ...makeSpec({ rows: [] }).spec,
+      summary: undefined,
+      exampleEnvelope: undefined,
+      json: (args) => {
+        seen.push(args);
+        return args.page.envelope;
+      },
+      fetchPage: () => Promise.resolve(page),
+    };
+    return { spec, seen };
+  }
+
+  test("replaces the projection: the output is the hook's value, indented", async () => {
+    const envelope = { items: ITEMS, note: "all of it" };
+    const { spec, seen } = wrappedSpec({ rows: ITEMS, total: 2, envelope });
+    const out = await run(spec, { json: true, offset: 0 });
+    expect(out.stdout).toBe(JSON.stringify(envelope, null, 2) + "\n");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.rows).toBe(ITEMS);
+    expect(seen[0]?.page.envelope).toBe(envelope);
+    expect(seen[0]?.flags).toMatchObject({ json: true, offset: 0 });
+  });
+
+  test("also runs for an empty page, and for --format json", async () => {
+    const envelope = { items: [], note: "none" };
+    const { spec } = wrappedSpec({ rows: [], total: 0, envelope });
+    const expected = JSON.stringify(envelope, null, 2) + "\n";
+    expect((await run(spec, { json: true })).stdout).toBe(expected);
+    expect((await run(spec, { format: "json" })).stdout).toBe(expected);
+  });
+
+  test("does not touch csv or table output", async () => {
+    const page = {
+      rows: ITEMS,
+      total: 2,
+      envelope: { items: ITEMS, note: "" },
+    };
+    const { spec, seen } = wrappedSpec(page);
+    const plain = makeSpec({ rows: ITEMS, total: 2 }).spec;
+    expect((await run(spec, { format: "csv" })).stdout).toBe(
+      (await run(plain, { format: "csv" })).stdout,
+    );
+    expect((await run(spec)).stdout).toBe((await run(plain)).stdout);
+    expect(seen).toHaveLength(0);
+  });
+
+  test("hints still follow the rows, on stderr", async () => {
+    const envelope = { items: ITEMS, note: "" };
+    const { spec } = wrappedSpec({ rows: ITEMS, total: 9, envelope });
+    const out = await run(spec, { json: true });
+    expect(out.stderr).toBe(`${MORE} 2 to see the next page.\n`);
+  });
+});
+
+describe("parseLimit", () => {
+  const apmLike: Partial<ListCommandSpec<Item, Flags>> = {
+    paginate: () => "offset",
+    defaultLimit: 100000,
+    maxLimit: undefined,
+    parseLimit: (value) => {
+      const num = Number(value);
+      if (!Number.isInteger(num) || num < 1 || num > 50) {
+        throw new Error("--limit must be an integer between 1 and 50.");
+      }
+      return num;
+    },
+    limitBrief: "Maximum number of items to return (1-50)",
+  };
+
+  async function parse(args: string[], overrides = apmLike) {
+    const { spec, fetchPage } = makeSpec({ rows: [], total: 0 }, overrides);
+    const ctx = createMockContext();
+    const app = buildApplication(defineListCommand(spec), { name: "t" });
+    await runApp(app, args, ctx.context);
+    return {
+      queries: fetchPage.mock.calls.map((call) => call[0].limit),
+      stderr: ctx.stderr.join(""),
+      exitCode: ctx.getExitCode(),
+    };
+  }
+
+  test("replaces the kit's parser and its message", async () => {
+    for (const bad of ["0", "2.5", "51", "abc", ""]) {
+      const out = await parse(["--limit", bad]);
+      expect(out.queries).toEqual([]);
+      expect(out.exitCode).not.toBe(0);
+      expect(out.stderr).toContain(
+        "--limit must be an integer between 1 and 50.",
+      );
+      expect(out.stderr).not.toContain("Limit must be");
+    }
+    expect((await parse(["-l", "7"])).queries).toEqual([7]);
+  });
+
+  test("uses limitBrief as given", () => {
+    const { spec } = makeSpec({ rows: [] }, apmLike);
+    const flags = (
+      defineListCommand(spec) as unknown as {
+        parameters: { flags: { limit: { brief: string } } };
+      }
+    ).parameters.flags;
+    expect(flags.limit.brief).toBe("Maximum number of items to return (1-50)");
+  });
+
+  test("throws at definition time with maxLimit or allowFractionalLimit", () => {
+    for (const extra of [{ maxLimit: 10 }, { allowFractionalLimit: true }]) {
+      const { spec } = makeSpec({ rows: [] }, { ...apmLike, ...extra });
+      expect(() => defineListCommand(spec)).toThrow(/parseLimit/);
+    }
+  });
+
+  test("throws at definition time without limitBrief", () => {
+    const { spec } = makeSpec(
+      { rows: [] },
+      { ...apmLike, limitBrief: undefined },
+    );
+    expect(() => defineListCommand(spec)).toThrow(/limitBrief/);
+  });
+});
+
+describe("a command with no defaultLimit", () => {
+  const noLimit: Partial<ListCommandSpec<Item, Flags>> = {
+    paginate: "none",
+    defaultLimit: undefined,
+    maxLimit: undefined,
+  };
+
+  function flagsOf(spec: ListCommandSpec<Item, Flags>) {
+    const command = defineListCommand(spec) as unknown as {
+      parameters: { flags: object; aliases: object };
+    };
+    return command.parameters;
+  }
+
+  test("registers no limit flag, no -l alias and no offset", () => {
+    const { spec } = makeSpec({ rows: [] }, noLimit);
+    const { flags, aliases } = flagsOf(spec);
+    expect(flags).not.toHaveProperty("limit");
+    expect(flags).not.toHaveProperty("offset");
+    expect(aliases).not.toHaveProperty("l");
+    expect(flags).toHaveProperty("format");
+    expect(flags).toHaveProperty("json");
+  });
+
+  test("keeps a command's own -l alias for another flag", () => {
+    const { spec } = makeSpec({ rows: [] }, {
+      ...noLimit,
+      flags: { label: { kind: "parsed", parse: String, brief: "Label" } },
+      aliases: { l: "label" },
+    } as unknown as Partial<ListCommandSpec<Item, Flags>>);
+    expect(flagsOf(spec).aliases).toHaveProperty("l", "label");
+  });
+
+  test("the query carries an infinite limit", async () => {
+    const { spec, fetchPage } = makeSpec({ rows: ITEMS }, noLimit);
+    const ctx = createMockContext();
+    await createListRunner(spec).call(ctx.context, {});
+    expect(fetchPage.mock.calls[0]?.[0].limit).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  test("a full page prints no hint", async () => {
+    const { spec } = makeSpec({ rows: ITEMS, total: 9 }, noLimit);
+    const out = await runWithoutLimit(spec);
+    expect(out.stdout).not.toContain("More results");
+    expect(out.stderr).toBe("");
+  });
+
+  test("--limit is an unknown flag at the Stricli boundary", async () => {
+    const { spec, fetchPage } = makeSpec({ rows: [] }, noLimit);
+    const ctx = createMockContext();
+    const app = buildApplication(defineListCommand(spec), { name: "t" });
+    for (const args of [
+      ["--limit", "2"],
+      ["-l", "2"],
+    ]) {
+      await runApp(app, args, ctx.context);
+    }
+    expect(fetchPage).not.toHaveBeenCalled();
+    expect(ctx.stderr.join("")).toContain("No flag registered for --limit");
+  });
+
+  test("throws at definition time with a paginating spec", () => {
+    for (const paginate of ["offset", () => "none" as const] as const) {
+      const { spec } = makeSpec(
+        { rows: [] },
+        { paginate, defaultLimit: undefined },
+      );
+      expect(() => defineListCommand(spec)).toThrow(/defaultLimit/);
+    }
+  });
+});
+
+async function runWithoutLimit(spec: ListCommandSpec<Item, Flags>) {
+  const ctx = createMockContext();
+  await createListRunner(spec).call(ctx.context, {});
+  return { stdout: ctx.stdout.join(""), stderr: ctx.stderr.join("") };
+}

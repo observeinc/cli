@@ -122,7 +122,12 @@ export interface ListCommandSpec<
   /** A representative row, for tests and docs. */
   exampleRow: Row;
   paginate: Paginate | ((flags: AllFlags<Flags>) => Paginate);
-  defaultLimit: number;
+  /**
+   * The page size when `--limit` is omitted. Leave it out only when `paginate`
+   * is `"none"` and the command fetches everything: the kit then registers no
+   * `--limit` flag and the query's `limit` is `Infinity`.
+   */
+  defaultLimit?: number;
   maxLimit?: number;
   /**
    * `--limit` is a whole number unless this is set. Set it only to keep
@@ -130,6 +135,12 @@ export interface ListCommandSpec<
    */
   allowFractionalLimit?: boolean;
   limitBrief?: string;
+  /**
+   * Replaces the kit's `--limit` parser and its message, for a command that
+   * has to keep its own. Needs `limitBrief`; `maxLimit` and
+   * `allowFractionalLimit` must be unset, since the parser owns the bounds.
+   */
+  parseLimit?: (value: string) => number;
   /**
    * `keys` are the row fields a user can sort by. `uniqueKey` documents a field
    * that is unique per row and is appended as the last sort key, so rows that
@@ -164,6 +175,17 @@ export interface ListCommandSpec<
   }) => string;
   /** Builds a representative envelope for the gate's shared checks. */
   exampleEnvelope?: (rows: Row[]) => Envelope;
+  /** Format when neither `--json` nor `--format` is given. Default `"table"`. */
+  defaultFormat?: ListFormat;
+  /**
+   * Replaces the column projection for json: the kit writes
+   * `JSON.stringify(result, null, 2)` of what this returns, for any page.
+   */
+  json?: (args: {
+    rows: Row[];
+    page: ListPage<Row, Envelope>;
+    flags: AllFlags<Flags>;
+  }) => unknown;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -320,7 +342,9 @@ export function createListRunner<
     flags: AllFlags<Flags>,
     deps: Partial<Deps> = {},
   ): Promise<void> {
-    const format: ListFormat = flags.json ? "json" : (flags.format ?? "table");
+    const format: ListFormat = flags.json
+      ? "json"
+      : (flags.format ?? spec.defaultFormat ?? "table");
     const machine = format !== "table";
     const { process, writer: rawWriter } = this;
     const writer = muteStatusWriter(rawWriter, { muted: machine });
@@ -337,7 +361,8 @@ export function createListRunner<
         throw new Error("--offset is not supported by this command");
       }
       const offset = flags.offset ?? 0;
-      const limit = flags.limit ?? spec.defaultLimit;
+      const limit =
+        flags.limit ?? spec.defaultLimit ?? Number.POSITIVE_INFINITY;
 
       let announced = false;
       const announce = () => {
@@ -365,7 +390,11 @@ export function createListRunner<
       }
 
       if (format === "json") {
-        writer.write(renderJson(rows, spec.columns));
+        writer.write(
+          spec.json
+            ? JSON.stringify(spec.json({ rows, page, flags }), null, 2)
+            : renderJson(rows, spec.columns),
+        );
       } else if (format === "csv") {
         writer.write(renderCsv(rows, spec.columns));
       } else if (rows.length === 0) {
@@ -449,6 +478,22 @@ export function defineListCommand<
   Deps extends object = object,
   Envelope = undefined,
 >(spec: ListCommandSpec<Row, Flags, Deps, Envelope>): Command<LocalContext> {
+  if (spec.defaultLimit === undefined && spec.paginate !== "none") {
+    throw new Error("defaultLimit can only be omitted when paginate is none");
+  }
+  if (spec.parseLimit) {
+    if (
+      spec.maxLimit !== undefined ||
+      spec.allowFractionalLimit !== undefined
+    ) {
+      throw new Error(
+        "parseLimit replaces the limit parser, so maxLimit and allowFractionalLimit must be unset",
+      );
+    }
+    if (spec.limitBrief === undefined) {
+      throw new Error("parseLimit needs limitBrief");
+    }
+  }
   const runner = createListRunner(spec);
   const plural = `${spec.noun ?? "result"}s`;
   const paginated = spec.paginate !== "none";
@@ -462,18 +507,26 @@ export function defineListCommand<
       spec.maxLimit === undefined ? "" : ` (1-${spec.maxLimit})`
     }${flagDefault ? "" : ` (default ${spec.defaultLimit})`}`;
 
+  const hasLimit = spec.defaultLimit !== undefined;
+
   const kitFlags = {
-    limit: {
-      kind: "parsed",
-      parse: limitParser({
-        max: spec.maxLimit,
-        fractions: spec.allowFractionalLimit === true,
-      }),
-      brief: limitBrief,
-      ...(flagDefault
-        ? { default: String(spec.defaultLimit) }
-        : { optional: true }),
-    },
+    ...(hasLimit
+      ? {
+          limit: {
+            kind: "parsed",
+            parse:
+              spec.parseLimit ??
+              limitParser({
+                max: spec.maxLimit,
+                fractions: spec.allowFractionalLimit === true,
+              }),
+            brief: limitBrief,
+            ...(flagDefault
+              ? { default: String(spec.defaultLimit) }
+              : { optional: true }),
+          },
+        }
+      : {}),
     ...(paginated
       ? {
           offset: {
@@ -487,7 +540,11 @@ export function defineListCommand<
     format: {
       kind: "enum",
       values: ["table", "json", "csv"],
-      brief: "Output format (table, json, csv)",
+      brief: `Output format (table, json, csv${
+        spec.defaultFormat === undefined
+          ? ""
+          : `; default ${spec.defaultFormat}`
+      })`,
       optional: true,
     },
     json: {
@@ -503,7 +560,7 @@ export function defineListCommand<
     parameters: {
       positional: { kind: "tuple", parameters: [] },
       flags: { ...spec.flags, ...kitFlags },
-      aliases: { ...spec.aliases, l: "limit" },
+      aliases: { ...spec.aliases, ...(hasLimit ? { l: "limit" } : {}) },
     },
     docs: spec.docs,
   } as never);
