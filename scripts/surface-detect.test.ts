@@ -23,6 +23,8 @@ import {
   isDumpFailure,
   loadCoverageIndex,
   MARKER,
+  NO_EVALS,
+  RELEASED_ONLY,
   markdown,
   type Surface,
 } from "./surface-detect";
@@ -651,6 +653,118 @@ describe("markdown", () => {
     expect(md).toContain("eval coverage index unreachable");
     expect(md).toContain("Coverage was not checked; the PR is not blocked.");
     expect(md).toContain("`observe query`");
+  });
+});
+
+describe("markdown eval notes", () => {
+  const cmd = (
+    name: string,
+    tags: string[] = ["contract"],
+    change: Surface["change"] = "modified",
+  ): Surface => ({ kind: "cli", name, change, tags, files: [] });
+  const COVERED = "These commands have eval coverage";
+  // The comment is public: no run lines, flags, paths, files, URLs,
+  // ticket keys or lookups.
+  const FORBIDDEN = [
+    /^\s*[\w-]+:\s+\S+ --/m,
+    /\s--[a-z]/,
+    /\/[\w.-]+\//,
+    /\.(json|md)\b/,
+    /https?:\/\//,
+    /\b[A-Z]{2,}-\d+\b/,
+    /\bjq\b/,
+    /monorepo/i,
+  ];
+  const noInternalRefs = (md: string) => {
+    for (const re of FORBIDDEN) expect(md).not.toMatch(re);
+  };
+
+  test("covered command gets the neutral maintainers note", () => {
+    const surfaces = [cmd("query"), cmd("dataset list", ["impl"])];
+    attachCoverage(surfaces, {
+      cli: { "observe query": 2, "observe dataset list": 3 },
+    });
+    const md = markdown(surfaces, { indexLoaded: true });
+    expect(md).toContain(NO_EVALS);
+    expect(md).not.toContain("under the eval gate");
+    // Running the evals before release tests the old binary, so never offer that as a check.
+    expect(md).not.toMatch(/can run (those|their|the) evals before release/);
+    expect(md).not.toContain("Evals were not run");
+    expect(md).toContain(
+      `${COVERED}: \`observe query\`, \`observe dataset list\`.`,
+    );
+    expect(md).toContain(RELEASED_ONLY);
+    expect(md).not.toContain("**Missing eval coverage:**");
+    noInternalRefs(md);
+  });
+
+  test("uncovered command gets the datapoints line, no covered note", () => {
+    const surfaces = [
+      cmd("tag-key list", ["impl"]),
+      cmd("brand-new", ["contract"], "added"),
+    ];
+    attachCoverage(surfaces, { cli: { "observe tag-key list": 0 } });
+    const md = markdown(surfaces, { indexLoaded: true });
+    expect(md).toContain(`${NO_EVALS} No covered command`);
+    expect(md).toContain(
+      "**Missing eval coverage:** add eval datapoints for these commands.",
+    );
+    expect(md).not.toContain(COVERED);
+    noInternalRefs(md);
+  });
+
+  test("mixed PR: note for the covered command, datapoints for the rest", () => {
+    const surfaces = [cmd("query"), cmd("brand-new", ["contract"], "added")];
+    attachCoverage(surfaces, { cli: { "observe query": 1 } });
+    const md = markdown(surfaces, { indexLoaded: true });
+    expect(md).toContain(`${COVERED}: \`observe query\`.`);
+    expect(md).toContain("add eval datapoints");
+    expect(md).toContain("- `observe brand-new`:");
+    noInternalRefs(md);
+  });
+
+  test("draft gets no run text", () => {
+    const surfaces = [cmd("query"), cmd("brand-new", ["contract"], "added")];
+    attachCoverage(surfaces, { cli: { "observe query": 1 } });
+    const md = markdown(surfaces, { indexLoaded: true, draft: true });
+    expect(md).toContain(`${NO_EVALS} This PR is a draft`);
+    expect(md).not.toContain(COVERED);
+    expect(md).not.toContain(RELEASED_ONLY);
+    expect(md).toContain("add eval datapoints");
+    noInternalRefs(md);
+  });
+
+  test("indirect-only change to a covered command gets no covered note", () => {
+    const surfaces = [cmd("query", ["indirect"])];
+    attachCoverage(surfaces, { cli: { "observe query": 1 } });
+    const md = markdown(surfaces, { indexLoaded: true });
+    expect(md).toContain("No covered command has a contract or impl change");
+    expect(md).not.toContain(COVERED);
+  });
+
+  test("loaded index with no coverage rows is not unknown", () => {
+    // A removal-only PR: removed commands carry no coverage.
+    const surfaces = [cmd("old thing", ["contract"], "removed")];
+    attachCoverage(surfaces, { cli: { "observe query": 1 } });
+    const md = markdown(surfaces, { indexLoaded: true });
+    expect(md).not.toContain("Coverage is unknown");
+    expect(md).toContain("No covered command has a contract or impl change");
+  });
+
+  test("no coverage index: coverage is unknown", () => {
+    const md = markdown([cmd("query")], { indexLoaded: false });
+    expect(md).toContain(`${NO_EVALS} Coverage is unknown.`);
+    expect(md).not.toContain(COVERED);
+    noInternalRefs(md);
+  });
+
+  test("unreadable coverage index: coverage is unknown", () => {
+    const md = markdown([cmd("query")], {
+      indexLoaded: false,
+      indexError: "Coverage index is not valid JSON.",
+    });
+    expect(md).toContain("Coverage is unknown");
+    noInternalRefs(md);
   });
 });
 
