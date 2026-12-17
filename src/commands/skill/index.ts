@@ -3,6 +3,7 @@ import { listCommand } from "./list";
 import { viewCommand } from "./view";
 import { installCommand } from "./install";
 import { updateCommand } from "./update";
+import { uninstallCommand } from "./uninstall";
 
 export const skillRoutes = defineRoutes({
   routes: {
@@ -10,6 +11,7 @@ export const skillRoutes = defineRoutes({
     view: viewCommand,
     install: installCommand,
     update: updateCommand,
+    uninstall: uninstallCommand,
   },
   docs: {
     brief: "View AI agent skills",
