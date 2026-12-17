@@ -74,7 +74,7 @@ export interface ColumnSpec<Row> {
 
 type Paginate = "offset" | "none";
 
-export interface ListPage<Row> {
+export interface ListPage<Row, Envelope = undefined> {
   rows: Row[];
   /**
    * Total number of matching rows; omit when the server cannot say. A negative
@@ -97,12 +97,15 @@ export interface ListPage<Row> {
   diagnostics?: string[];
   /** The listing stopped early. Rows are still printed, then this is reported and the exit code is 1. */
   failure?: string;
+  /** Display-only data for `summary` (and, later, `json`). Never read by hint inference. */
+  envelope?: Envelope;
 }
 
 export interface ListCommandSpec<
   Row,
   Flags = object,
   Deps extends object = object,
+  Envelope = undefined,
 > {
   /** Singular noun for messages (`dataset` gives "No datasets found."); defaults to `result`. */
   noun?: string;
@@ -142,20 +145,29 @@ export interface ListCommandSpec<
       offset: number;
       sort?: string[];
       /**
-       * Prints the "Fetching ..." status line. Call it once local setup that
-       * can fail (such as loading the config) is done and the request is about
-       * to go out. The kit prints it after `fetchPage` returns if the command
-       * never did.
+       * Prints the status line. Call it once local setup that can fail (such
+       * as loading the config) is done and the request is about to go out.
+       * The kit prints it after `fetchPage` returns if the command never did.
        */
       announce: () => void;
     },
     flags: AllFlags<Flags>,
     ctx: Deps,
-  ) => Promise<ListPage<Row>>;
+  ) => Promise<ListPage<Row, Envelope>>;
+  /** Status line text. Default `Fetching ${noun}s...`; `null` prints none. */
+  status?: string | null | ((flags: AllFlags<Flags>) => string | null);
+  /** The exact string passed to writer.write for the table count line, including styling and the trailing "\n". */
+  summary?: (args: {
+    rows: Row[];
+    page: ListPage<Row, Envelope>;
+    flags: AllFlags<Flags>;
+  }) => string;
+  /** Builds a representative envelope for the gate's shared checks. */
+  exampleEnvelope?: (rows: Row[]) => Envelope;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnyListSpec = ListCommandSpec<any, any, any>;
+type AnyListSpec = ListCommandSpec<any, any, any, any>;
 
 const specs = new WeakMap<object, AnyListSpec>();
 
@@ -263,7 +275,7 @@ function nextPageOffset({
 }: {
   offset: number;
   limit: number;
-  page: ListPage<unknown>;
+  page: ListPage<unknown, unknown>;
   nextOffset: number | null | undefined;
 }): number | undefined {
   const { rows, total } = page;
@@ -284,7 +296,7 @@ function pastTheEnd({
   page,
 }: {
   offset: number;
-  page: ListPage<unknown>;
+  page: ListPage<unknown, unknown>;
 }): boolean {
   const { total } = page;
   return (
@@ -301,7 +313,8 @@ export function createListRunner<
   Row,
   Flags = object,
   Deps extends object = object,
->(spec: ListCommandSpec<Row, Flags, Deps>) {
+  Envelope = undefined,
+>(spec: ListCommandSpec<Row, Flags, Deps, Envelope>) {
   return async function list(
     this: LocalContext,
     flags: AllFlags<Flags>,
@@ -330,7 +343,13 @@ export function createListRunner<
       const announce = () => {
         if (announced) return;
         announced = true;
-        writer.info(`Fetching ${plural}...`);
+        const status =
+          typeof spec.status === "function"
+            ? spec.status(flags)
+            : spec.status === undefined
+              ? `Fetching ${plural}...`
+              : spec.status;
+        if (status !== null) writer.info(status);
       };
 
       const page = await spec.fetchPage(
@@ -358,11 +377,15 @@ export function createListRunner<
               enabled(spec.columns, "table").filter((c) => c.key === key),
             )
           : enabled(spec.columns, "table");
-        const summary =
-          page.total !== undefined
-            ? `Found ${rows.length} ${noun}(s) (${page.total} total):\n`
-            : `Found ${rows.length} ${noun}(s):\n`;
-        writer.write(chalk.green(summary));
+        writer.write(
+          spec.summary
+            ? spec.summary({ rows, page, flags })
+            : chalk.green(
+                page.total !== undefined
+                  ? `Found ${rows.length} ${noun}(s) (${page.total} total):\n`
+                  : `Found ${rows.length} ${noun}(s):\n`,
+              ),
+        );
         writer.write(formatTable(rows, tableColumns.map(toTableColumn)));
       }
 
@@ -424,7 +447,8 @@ export function defineListCommand<
   Row,
   Flags = object,
   Deps extends object = object,
->(spec: ListCommandSpec<Row, Flags, Deps>): Command<LocalContext> {
+  Envelope = undefined,
+>(spec: ListCommandSpec<Row, Flags, Deps, Envelope>): Command<LocalContext> {
   const runner = createListRunner(spec);
   const plural = `${spec.noun ?? "result"}s`;
   const paginated = spec.paginate !== "none";

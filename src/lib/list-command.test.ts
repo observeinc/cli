@@ -1,5 +1,6 @@
 import { buildApplication, run as runApp } from "@stricli/core";
 import { describe, expect, mock, test } from "bun:test";
+import chalk from "chalk";
 import { createMockContext, suppressAnsiColor } from "../test-helpers";
 import {
   createListRunner,
@@ -73,8 +74,8 @@ function makeSpec(
   return { spec, fetchPage };
 }
 
-async function run(
-  spec: ListCommandSpec<Item, Flags>,
+async function run<Envelope>(
+  spec: ListCommandSpec<Item, Flags, object, Envelope>,
   flags: Partial<Flags> = {},
 ) {
   const ctx = createMockContext();
@@ -702,6 +703,242 @@ describe("status line", () => {
   test("is still printed once when the command never announces it", async () => {
     const { spec } = makeSpec({ rows: [], total: 0 });
     expect((await run(spec)).stdout.match(/Fetching items/g)).toHaveLength(1);
+  });
+});
+
+describe("status hook", () => {
+  test("defaults to Fetching <noun>s...", async () => {
+    const { spec } = makeSpec({ rows: [], total: 0 });
+    const ctx = createMockContext();
+    await createListRunner(spec).call(ctx.context, { limit: 2 });
+    expect(ctx.stdout[0]).toBe("Fetching items...\n");
+  });
+
+  test("a string replaces the default", async () => {
+    const { spec } = makeSpec(
+      { rows: [], total: 0 },
+      { status: "Searching items..." },
+    );
+    const out = await run(spec);
+    expect(out.stdout).toBe("Searching items...\n⚠ No items found.\n");
+  });
+
+  test("null prints no status line", async () => {
+    const { spec } = makeSpec({ rows: [], total: 0 }, { status: null });
+    const out = await run(spec);
+    expect(out.stdout).toBe("⚠ No items found.\n");
+  });
+
+  test("a function is resolved from the flags", async () => {
+    const { spec } = makeSpec(
+      { rows: [], total: 0 },
+      {
+        status: (flags) =>
+          flags.fields ? `Picking ${flags.fields.join(",")}...` : null,
+      },
+    );
+    expect((await run(spec, { fields: ["id"] })).stdout).toBe(
+      "Picking id...\n⚠ No items found.\n",
+    );
+    expect((await run(spec)).stdout).toBe("⚠ No items found.\n");
+  });
+
+  test("is printed once, when the command announces it", async () => {
+    const { spec } = makeSpec(
+      { rows: [], total: 0 },
+      { status: "Searching..." },
+    );
+    const ctx = createMockContext();
+    const seen: string[] = [];
+    spec.fetchPage = (query) => {
+      seen.push(ctx.stdout.join(""));
+      query.announce();
+      query.announce();
+      seen.push(ctx.stdout.join(""));
+      return Promise.resolve({ rows: [], total: 0 });
+    };
+    await createListRunner(spec).call(ctx.context, { limit: 2 });
+    expect(seen).toEqual(["", "Searching...\n"]);
+    expect(ctx.stdout.join("").match(/Searching/g)).toHaveLength(1);
+  });
+
+  test("is not printed when setup fails before the request", async () => {
+    const { spec } = makeSpec({ rows: [] }, { status: "Searching items..." });
+    spec.fetchPage = () => Promise.reject(new Error("no config"));
+    const out = await run(spec);
+    expect(out.stdout).toBe("");
+    expect(out.stderr).toBe("✗ Error: no config\n");
+  });
+
+  test("stays out of json and csv", async () => {
+    const { spec } = makeSpec(
+      { rows: ITEMS, total: 2 },
+      { status: "Searching..." },
+    );
+    expect((await run(spec, { json: true })).stdout).not.toContain("Searching");
+    expect((await run(spec, { format: "csv" })).stdout).not.toContain(
+      "Searching",
+    );
+  });
+
+  test("is written unstyled, through the writer's info line", async () => {
+    const previous = chalk.level;
+    chalk.level = 1;
+    try {
+      const { spec } = makeSpec(
+        { rows: [], total: 0 },
+        { status: "Searching..." },
+      );
+      const ctx = createMockContext();
+      await createListRunner(spec).call(ctx.context, { limit: 2 });
+      expect(ctx.stdout[0]).toBe("\u001b[2mSearching...\u001b[22m\n");
+    } finally {
+      chalk.level = previous;
+    }
+  });
+});
+
+interface Searched {
+  numSearched: number;
+}
+
+function searchedSpec(page: ListPage<Item, Searched>) {
+  const spec: ListCommandSpec<Item, Flags, object, Searched> = {
+    ...makeSpec({ rows: [] }).spec,
+    fetchPage: () => Promise.resolve(page),
+    summary: ({ rows, page: p }) => {
+      const searched = p.envelope?.numSearched ?? -1;
+      return chalk.green(
+        searched >= 0
+          ? `Found ${rows.length} item(s) (${searched} searched):\n`
+          : `Found ${rows.length} item(s):\n`,
+      );
+    },
+    exampleEnvelope: () => ({ numSearched: 5 }),
+  };
+  return spec;
+}
+
+async function tableChunks(
+  spec: ListCommandSpec<Item, Flags, object, Searched>,
+  flags: Partial<Flags> = {},
+) {
+  const ctx = createMockContext();
+  await createListRunner(spec).call(ctx.context, { limit: 2, ...flags });
+  return ctx.stdout;
+}
+
+describe("summary hook", () => {
+  test("its string is what the table count line writes, in plain text", async () => {
+    const spec = searchedSpec({
+      rows: [ITEMS[0]!],
+      envelope: { numSearched: 5 },
+    });
+    const chunks = await tableChunks(spec);
+    expect(chunks[1]).toBe("Found 1 item(s) (5 searched):\n\n");
+  });
+
+  test("keeps its styling byte for byte", async () => {
+    const previous = chalk.level;
+    chalk.level = 1;
+    try {
+      const spec = searchedSpec({
+        rows: [ITEMS[0]!],
+        envelope: { numSearched: 5 },
+      });
+      const chunks = await tableChunks(spec);
+      expect(chunks[1]).toBe(
+        "\u001b[32mFound 1 item(s) (5 searched):\u001b[39m\n\u001b[32m\u001b[39m\n",
+      );
+    } finally {
+      chalk.level = previous;
+    }
+  });
+
+  test("the default count line keeps its bytes", async () => {
+    const previous = chalk.level;
+    chalk.level = 1;
+    try {
+      const { spec } = makeSpec({ rows: ITEMS, total: 2 });
+      const ctx = createMockContext();
+      await createListRunner(spec).call(ctx.context, { limit: 2 });
+      expect(ctx.stdout[1]).toBe(
+        "\u001b[32mFound 2 item(s) (2 total):\u001b[39m\n\u001b[32m\u001b[39m\n",
+      );
+    } finally {
+      chalk.level = previous;
+    }
+  });
+
+  test("gets the flags", async () => {
+    const seen: unknown[] = [];
+    const { spec } = makeSpec(
+      { rows: ITEMS },
+      {
+        summary: ({ flags }) => {
+          seen.push(flags.fields);
+          return "count\n";
+        },
+      },
+    );
+    const out = await run(spec, { fields: ["id"] });
+    expect(seen).toEqual([["id"]]);
+    expect(out.stdout).toContain("count\n\n");
+  });
+
+  test("is not used for json, csv or an empty table", async () => {
+    const summary = mock(() => "count\n");
+    const { spec } = makeSpec({ rows: ITEMS, total: 2 }, { summary });
+    await run(spec, { json: true });
+    await run(spec, { format: "csv" });
+    const empty = makeSpec({ rows: [], total: 0 }, { summary }).spec;
+    expect((await run(empty)).stdout).toContain("No items found.");
+    expect(summary).not.toHaveBeenCalled();
+  });
+});
+
+describe("envelope", () => {
+  test("reaches the summary", async () => {
+    const spec = searchedSpec({ rows: ITEMS, envelope: { numSearched: 40 } });
+    expect((await tableChunks(spec))[1]).toBe(
+      "Found 2 item(s) (40 searched):\n\n",
+    );
+    const unknown = searchedSpec({
+      rows: ITEMS,
+      envelope: { numSearched: -1 },
+    });
+    expect((await tableChunks(unknown))[1]).toBe("Found 2 item(s):\n\n");
+  });
+
+  test("never changes a hint", async () => {
+    const cases: { rows: Item[]; total?: number; offset?: number }[] = [
+      { rows: ITEMS },
+      { rows: [ITEMS[0]!] },
+      { rows: ITEMS, total: 9 },
+      { rows: ITEMS, total: 2 },
+      { rows: [], total: 3, offset: 3 },
+      { rows: [], offset: 4 },
+    ];
+    for (const { offset, ...page } of cases) {
+      for (const flags of [{}, { json: true }, { format: "csv" as const }]) {
+        const plain = makeSpec(page).spec;
+        const withEnvelope = searchedSpec({
+          ...page,
+          envelope: { numSearched: 1000 },
+        });
+        const a = await run(plain, { ...flags, offset });
+        const b = await run(withEnvelope, { ...flags, offset });
+        expect(b.stderr).toBe(a.stderr);
+        const hint = (s: string) =>
+          s.split("\n").filter((l) => /More results|past the end/.test(l));
+        expect(hint(b.stdout)).toEqual(hint(a.stdout));
+      }
+    }
+  });
+
+  test("exampleEnvelope builds one for a set of rows", () => {
+    const spec = searchedSpec({ rows: [] });
+    expect(spec.exampleEnvelope?.(ITEMS)).toEqual({ numSearched: 5 });
   });
 });
 
