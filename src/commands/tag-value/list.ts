@@ -1,45 +1,40 @@
-import { defineCommand } from "../../lib/stricli-wrappers";
 import chalk from "chalk";
-import type { LocalContext } from "../../context";
 import { listTagValues } from "../../rest/tag-value/list-tag-values";
-import type { TagValuePair } from "../../rest/types/tag-values";
+import { TagKind, type TagValuePair } from "../../rest/types/tag-values";
 import { TagValuesSearchMode } from "../../rest/generated";
 import { loadConfig } from "../../lib/config";
-import { formatApiError } from "../../lib/format-error";
-import { muteStatusWriter } from "../../lib/writer";
 import {
-  formatTable,
-  createColumnHelper,
-  type ColumnDef,
-} from "../../lib/formatters/table";
-import { renderAsCSV } from "../../lib/formatters/csv";
+  createListRunner,
+  defineListCommand,
+  type ColumnSpec,
+  type ListCommandSpec,
+  type ListKitFlags,
+  type ListPage,
+} from "../../lib/list-command";
 
-type OutputFormat = "json" | "csv";
 type SearchMode = "semantic" | "regex";
 
-interface ListTagValuesFlags {
+interface ListTagValuesFlags extends ListKitFlags {
   match?: string;
   mode?: SearchMode;
-  limit: number;
-  format?: OutputFormat;
-  json?: boolean;
 }
 
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 100;
-const MIN_LIMIT = 1;
 
-const col = createColumnHelper<TagValuePair>();
-
-const columns: ColumnDef<TagValuePair>[] = [
-  col.accessor((row) => row.name, {
+const COLUMNS: ColumnSpec<TagValuePair>[] = [
+  {
+    key: "name",
     header: "TAG KEY",
-    format: (value) => chalk.yellow(value),
-  }),
-  col.accessor((row) => row.value, {
+    value: (row) => row.name,
+    table: { format: (value: string) => chalk.yellow(value) },
+  },
+  {
+    key: "value",
     header: "TAG VALUE",
-    flex: true,
-  }),
+    value: (row) => row.value,
+    table: { flex: true },
+  },
 ];
 
 export interface ListTagValuesDeps {
@@ -47,114 +42,80 @@ export interface ListTagValuesDeps {
   listTagValues?: typeof listTagValues;
 }
 
-export async function list(
-  this: LocalContext,
+const DEFAULT_DEPS: Required<ListTagValuesDeps> = {
+  loadConfig,
+  listTagValues,
+};
+
+async function fetchPage(
+  query: { limit: number; announce: () => void },
   flags: ListTagValuesFlags,
-  deps: ListTagValuesDeps = {},
-): Promise<void> {
-  const {
-    loadConfig: loadConfigImpl = loadConfig,
-    listTagValues: listRest = listTagValues,
-  } = deps;
-  const format = flags.json ? ("json" as const) : flags.format;
-  const { process, writer: _writer } = this;
-  const writer = muteStatusWriter(_writer, {
-    muted: format === "json" || format === "csv",
+  deps: Required<ListTagValuesDeps>,
+): Promise<ListPage<TagValuePair>> {
+  const config = deps.loadConfig();
+  query.announce();
+
+  // Search runs against the REST `/v1/tags/values` endpoint. The endpoint
+  // requires a `query`, so resolve the match-all fallback and map `--mode`
+  // onto the API enum here, keeping the REST helper a thin wrapper. With no
+  // query the semantic backend has nothing to rank against, so fall back
+  // to a match-all regex.
+  const match = flags.match ?? "";
+  const response = await deps.listTagValues({
+    config,
+    query: match !== "" ? match : ".*",
+    mode:
+      match !== "" && flags.mode !== "regex"
+        ? TagValuesSearchMode.Semantic
+        : TagValuesSearchMode.Regex,
+    limit: query.limit,
   });
 
-  try {
-    const config = loadConfigImpl();
-
-    writer.info("Searching for tag values...");
-
-    // Search runs against the REST `/v1/tags/values` endpoint. The endpoint
-    // requires a `query`, so resolve the match-all fallback and map `--mode`
-    // onto the API enum here, keeping the REST helper a thin wrapper. With no
-    // query the semantic backend has nothing to rank against, so fall back
-    // to a match-all regex.
-    const match = flags.match ?? "";
-    const response = await listRest({
-      config,
-      query: match !== "" ? match : ".*",
-      mode:
-        match !== "" && flags.mode !== "regex"
-          ? TagValuesSearchMode.Semantic
-          : TagValuesSearchMode.Regex,
-      limit: flags.limit,
-    });
-    const { tagValuePairs } = response;
-
-    if (format === "json") {
-      writer.write(JSON.stringify(tagValuePairs, null, 2));
-      return;
-    }
-
-    if (format === "csv") {
-      writer.write(renderAsCSV(tagValuePairs));
-      return;
-    }
-
-    if (tagValuePairs.length === 0) {
-      writer.warn("No tag values found.");
-      return;
-    }
-
-    writer.write(chalk.green(`Found ${tagValuePairs.length} tag value(s):\n`));
-    writer.write(formatTable(tagValuePairs, columns));
-  } catch (error) {
-    writer.error(`Error: ${await formatApiError(error)}`);
-    process.exitCode = 1;
-  }
+  return { rows: response.tagValuePairs };
 }
 
-function parseLimit(value: string): number {
-  const num = Number(value);
-  if (isNaN(num) || num < MIN_LIMIT || num > MAX_LIMIT) {
-    throw new Error(`Limit must be between ${MIN_LIMIT} and ${MAX_LIMIT}`);
-  }
-  return num;
-}
-
-export const listCommand = defineCommand({
-  loader: async () => list,
-  parameters: {
-    flags: {
-      match: {
-        kind: "parsed",
-        parse: String,
-        brief: "Search tag values by keyword or pattern",
-        optional: true,
-      },
-      mode: {
-        kind: "enum",
-        values: ["semantic", "regex"],
-        brief: "Search mode (default: semantic)",
-        optional: true,
-      },
-      limit: {
-        kind: "parsed",
-        parse: parseLimit,
-        brief: `Maximum number of tag values to return (${MIN_LIMIT}-${MAX_LIMIT})`,
-        default: String(DEFAULT_LIMIT),
-      },
-      format: {
-        kind: "enum",
-        values: ["json", "csv"],
-        brief: "Output format (json, csv)",
-        optional: true,
-      },
-      json: {
-        kind: "boolean",
-        brief: "Output as JSON (shorthand for --format=json)",
-        optional: true,
-      },
+const spec: ListCommandSpec<
+  TagValuePair,
+  ListTagValuesFlags,
+  Required<ListTagValuesDeps>
+> = {
+  noun: "tag value",
+  status: "Searching for tag values...",
+  columns: COLUMNS,
+  flags: {
+    match: {
+      kind: "parsed",
+      parse: String,
+      brief: "Search tag values by keyword or pattern",
+      optional: true,
     },
-    aliases: {
-      m: "match",
-      l: "limit",
+    mode: {
+      kind: "enum",
+      values: ["semantic", "regex"],
+      brief: "Search mode (default: semantic)",
+      optional: true,
     },
   },
+  aliases: {
+    m: "match",
+  },
+  exampleRow: {
+    name: "service.name",
+    value: "checkout",
+    kind: TagKind.Correlation,
+  },
+  paginate: "none",
+  defaultLimit: DEFAULT_LIMIT,
+  maxLimit: MAX_LIMIT,
+  // Kept: `--limit 1.5` was never rejected locally.
+  allowFractionalLimit: true,
+  deps: DEFAULT_DEPS,
+  fetchPage,
   docs: {
     brief: "Search for tag values",
   },
-});
+};
+
+export const list = createListRunner(spec);
+
+export const listCommand = defineListCommand(spec);

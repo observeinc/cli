@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import { routes } from "../app";
+import { buildApplication, run } from "@stricli/core";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { app, routes } from "../app";
 import {
   createListRunner,
   defineListCommand,
@@ -17,23 +18,13 @@ suppressAnsiColor();
  * removed from this list, and a route must not be added to it.
  */
 export const UNMIGRATED_LIST_ROUTES: string[] = [
-  "alert list",
   "apm environment list",
   "apm service list",
   "auth profile list",
   "data-connection list",
   "dataset correlation-tag list",
   "datastream list",
-  "ingest-token list",
-  "metric list",
-  "monitor list",
-  "monitor mute list",
   "skill list",
-  "source-dataset list",
-  "storage-integration list",
-  "tag list",
-  "tag-key list",
-  "tag-value list",
   "inbound-share table list",
 ];
 
@@ -173,6 +164,318 @@ const FIXTURES: Record<string, Fixture> = {
     ].join("\n"),
     emptyCsv: "id,label,shareName,providerAccount,tableCount\n",
   },
+  "alert list": {
+    json: [
+      "[",
+      "  {",
+      '    "id": "41000301",',
+      '    "start": "2026-07-01T00:00:00Z",',
+      '    "end": null,',
+      '    "detectedStart": null,',
+      '    "detectedEnd": null,',
+      '    "status": "Active",',
+      '    "level": "Critical",',
+      '    "groupingHash": "h1",',
+      '    "capturedValues": [],',
+      '    "context": [],',
+      '    "monitorVersion": "1",',
+      '    "monitor": {',
+      '      "id": "41000200",',
+      '      "record": {',
+      '        "name": "High CPU",',
+      '        "label": "High CPU",',
+      '        "description": null',
+      "      }",
+      "    },",
+      '    "muted": false',
+      "  }",
+      "]",
+      "",
+    ].join("\n"),
+    csv: [
+      "id,start,end,detectedStart,detectedEnd,status,level,groupingHash,capturedValues,context,monitorVersion,monitor,muted",
+      '41000301,2026-07-01T00:00:00Z,,,,Active,Critical,h1,[],[],1,"{""id"":""41000200"",""record"":{""name"":""High CPU"",""label"":""High CPU"",""description"":null}}",false',
+      "",
+    ].join("\n"),
+    emptyCsv: "id,level,status,monitorName,start,end,muted\n",
+  },
+  "ingest-token list": {
+    json: [
+      "[",
+      "  {",
+      '    "id": "ds1exampletoken",',
+      '    "name": "checkout",',
+      '    "description": "Checkout service",',
+      '    "disabled": false,',
+      '    "createdBy": {',
+      '      "id": "1"',
+      "    },",
+      '    "createdAt": "2026-01-01T00:00:00Z",',
+      '    "updatedBy": {',
+      '      "id": "1"',
+      "    },",
+      '    "updatedAt": "2026-01-02T00:00:00Z"',
+      "  }",
+      "]",
+      "",
+    ].join("\n"),
+    csv: [
+      "id,name,description,disabled,createdBy,createdAt,updatedBy,updatedAt",
+      'ds1exampletoken,checkout,Checkout service,false,"{""id"":""1""}",2026-01-01T00:00:00Z,"{""id"":""1""}",2026-01-02T00:00:00Z',
+      "",
+    ].join("\n"),
+    emptyCsv:
+      "id,name,description,status,createdAt,updatedAt,firstUsed,lastUsed,lastIngest\n",
+  },
+  "metric list": {
+    json: [
+      "[",
+      "  {",
+      '    "datasetId": "41000401",',
+      '    "metric": {',
+      '      "name": "http_requests_total",',
+      '      "nameWithPath": "http_requests_total (Metrics/HTTP)",',
+      '      "description": "Requests served",',
+      '      "type": "CumulativeCounter",',
+      '      "unit": "",',
+      '      "aggregate": "sum",',
+      '      "rollup": "rate",',
+      '      "state": "Active",',
+      '      "interval": null,',
+      '      "userDefined": false',
+      "    }",
+      "  }",
+      "]",
+      "",
+    ].join("\n"),
+    csv: [
+      "datasetId,metric",
+      '41000401,"{""name"":""http_requests_total"",""nameWithPath"":""http_requests_total (Metrics/HTTP)"",""description"":""Requests served"",""type"":""CumulativeCounter"",""unit"":"""",""aggregate"":""sum"",""rollup"":""rate"",""state"":""Active"",""interval"":null,""userDefined"":false}"',
+      "",
+    ].join("\n"),
+    emptyCsv:
+      "name,datasetId,nameWithPath,description,type,unit,aggregate,rollup\n",
+  },
+  "monitor list": {
+    json: [
+      "[",
+      "  {",
+      '    "id": "41000200",',
+      '    "name": "High CPU",',
+      '    "label": "High CPU",',
+      '    "description": null,',
+      '    "disabled": false,',
+      '    "ruleKind": "Threshold",',
+      '    "monitorVersion": "1",',
+      '    "createdBy": {',
+      '      "id": "1"',
+      "    },",
+      '    "createdAt": "2026-01-01T00:00:00Z",',
+      '    "updatedBy": {',
+      '      "id": "1"',
+      "    },",
+      '    "updatedAt": "2026-01-02T00:00:00Z",',
+      '    "disabledDetail": null,',
+      '    "scheduled": false,',
+      '    "rollupStatus": "Running",',
+      '    "health": "Running",',
+      '    "governorState": null,',
+      '    "alertState": "Never",',
+      '    "aiTriagingMode": null,',
+      '    "muteState": "NotMuted",',
+      '    "mutedUntil": null,',
+      '    "muteCount": 0,',
+      '    "lastErrorTime": null,',
+      '    "lastAlarmTime": null,',
+      '    "lastWarnTime": null,',
+      '    "managedBy": null,',
+      '    "objectTags": {}',
+      "  }",
+      "]",
+      "",
+    ].join("\n"),
+    csv: [
+      "id,name,label,description,disabled,ruleKind,monitorVersion,createdBy,createdAt,updatedBy,updatedAt,disabledDetail,scheduled,rollupStatus,health,governorState,alertState,aiTriagingMode,muteState,mutedUntil,muteCount,lastErrorTime,lastAlarmTime,lastWarnTime,managedBy,objectTags",
+      '41000200,High CPU,High CPU,,false,Threshold,1,"{""id"":""1""}",2026-01-01T00:00:00Z,"{""id"":""1""}",2026-01-02T00:00:00Z,,false,Running,Running,,Never,,NotMuted,,0,,,,,{}',
+      "",
+    ].join("\n"),
+    emptyCsv: "id,name,description,ruleKind,disabled\n",
+    modes: [{ name: "default", flags: {}, paginates: true }],
+  },
+  "monitor mute list": {
+    json: [
+      "[",
+      "  {",
+      '    "id": "41000500",',
+      '    "label": "Snooze checkout",',
+      '    "description": null,',
+      '    "target": {',
+      '      "kind": "Monitors",',
+      '      "monitors": [',
+      "        {",
+      '          "id": "42"',
+      "        }",
+      "      ]",
+      "    },",
+      '    "schedule": {',
+      '      "kind": "OneTime",',
+      '      "oneTime": {',
+      '        "startTime": "2026-07-01T00:00:00Z",',
+      '        "endTime": "2026-07-02T00:00:00Z"',
+      "      },",
+      '      "recurring": null',
+      "    },",
+      '    "filter": null,',
+      '    "startTime": "2026-07-01T00:00:00Z",',
+      '    "endTime": "2026-07-02T00:00:00Z",',
+      '    "createdBy": {',
+      '      "id": "1"',
+      "    },",
+      '    "createdAt": "2026-06-30T00:00:00Z",',
+      '    "updatedBy": {',
+      '      "id": "1"',
+      "    },",
+      '    "updatedAt": "2026-06-30T00:00:00Z"',
+      "  }",
+      "]",
+      "",
+    ].join("\n"),
+    csv: [
+      "id,label,description,target,schedule,filter,startTime,endTime,createdBy,createdAt,updatedBy,updatedAt",
+      '41000500,Snooze checkout,,"{""kind"":""Monitors"",""monitors"":[{""id"":""42""}]}","{""kind"":""OneTime"",""oneTime"":{""startTime"":""2026-07-01T00:00:00Z"",""endTime"":""2026-07-02T00:00:00Z""},""recurring"":null}",,2026-07-01T00:00:00Z,2026-07-02T00:00:00Z,"{""id"":""1""}",2026-06-30T00:00:00Z,"{""id"":""1""}",2026-06-30T00:00:00Z',
+      "",
+    ].join("\n"),
+    emptyCsv: "id,label,target,monitors,schedule,start,end\n",
+  },
+  "source-dataset list": {
+    json: [
+      "[",
+      "  {",
+      '    "id": "41000001",',
+      '    "label": "Logs/checkout",',
+      '    "isSource": true,',
+      '    "description": "checkout logs",',
+      '    "icon": null,',
+      '    "objectTags": {},',
+      '    "contentType": "Log",',
+      '    "correlationTags": [],',
+      '    "fieldList": [],',
+      '    "dataSource": {',
+      '      "kind": "Ingest",',
+      '      "ingest": {',
+      '        "storage": "Native",',
+      '        "schemaType": "OtelLogs",',
+      '        "iceberg": null,',
+      '        "metadataDataset": null',
+      "      },",
+      '      "shareIn": null',
+      "    },",
+      '    "dataRetentionDays": null,',
+      '    "effectiveDataRetentionDays": 30,',
+      '    "accelerationType": "InsertOnly",',
+      '    "accelerationState": "Accelerated",',
+      '    "ingestStatus": "Receiving",',
+      '    "sharedSourceDatasets": [],',
+      '    "createdBy": {',
+      '      "id": "1"',
+      "    },",
+      '    "updatedBy": {',
+      '      "id": "1"',
+      "    },",
+      '    "createdAt": "2026-10-01T00:00:00Z",',
+      '    "updatedAt": "2026-10-01T00:00:00Z"',
+      "  }",
+      "]",
+      "",
+    ].join("\n"),
+    csv: [
+      "id,label,isSource,description,icon,objectTags,contentType,correlationTags,fieldList,dataSource,dataRetentionDays,effectiveDataRetentionDays,accelerationType,accelerationState,ingestStatus,sharedSourceDatasets,createdBy,updatedBy,createdAt,updatedAt",
+      '41000001,Logs/checkout,true,checkout logs,,{},Log,[],[],"{""kind"":""Ingest"",""ingest"":{""storage"":""Native"",""schemaType"":""OtelLogs"",""iceberg"":null,""metadataDataset"":null},""shareIn"":null}",,30,InsertOnly,Accelerated,Receiving,[],"{""id"":""1""}","{""id"":""1""}",2026-10-01T00:00:00Z,2026-10-01T00:00:00Z',
+      "",
+    ].join("\n"),
+    emptyCsv:
+      "id,label,type,storage,status,description,createdAt,updatedAt,observationsLastHour,bytesLastHour,lastIngest\n",
+  },
+  "storage-integration list": {
+    json: [
+      "[",
+      "  {",
+      '    "id": "41000600",',
+      '    "createdBy": {',
+      '      "id": "1"',
+      "    },",
+      '    "createdAt": "2026-10-01T00:00:00Z",',
+      '    "updatedBy": {',
+      '      "id": "1"',
+      "    },",
+      '    "updatedAt": "2026-10-01T00:00:00Z",',
+      '    "name": "lake",',
+      '    "type": "Iceberg",',
+      '    "storageProvider": "S3",',
+      '    "awsConfig": null',
+      "  }",
+      "]",
+      "",
+    ].join("\n"),
+    csv: [
+      "id,createdBy,createdAt,updatedBy,updatedAt,name,type,storageProvider,awsConfig",
+      '41000600,"{""id"":""1""}",2026-10-01T00:00:00Z,"{""id"":""1""}",2026-10-01T00:00:00Z,lake,Iceberg,S3,',
+      "",
+    ].join("\n"),
+    emptyCsv: "id,name,type,provider,createdAt,updatedAt\n",
+  },
+  "tag list": {
+    json: [
+      "[",
+      "  {",
+      '    "name": "service.name",',
+      '    "values": [',
+      '      "checkout",',
+      '      "cart"',
+      "    ]",
+      "  }",
+      "]",
+      "",
+    ].join("\n"),
+    csv: ["name,values", 'service.name,"[""checkout"",""cart""]"', ""].join(
+      "\n",
+    ),
+    emptyCsv: "name,values\n",
+  },
+  "tag-key list": {
+    json: [
+      "[",
+      "  {",
+      '    "name": "service.name",',
+      '    "values": [',
+      '      "checkout",',
+      '      "cart"',
+      "    ]",
+      "  }",
+      "]",
+      "",
+    ].join("\n"),
+    csv: ["name,values", 'service.name,"[""checkout"",""cart""]"', ""].join(
+      "\n",
+    ),
+    emptyCsv: "name,values\n",
+  },
+  "tag-value list": {
+    json: [
+      "[",
+      "  {",
+      '    "name": "service.name",',
+      '    "value": "checkout",',
+      '    "kind": "Correlation"',
+      "  }",
+      "]",
+      "",
+    ].join("\n"),
+    csv: ["name,value,kind", "service.name,checkout,Correlation", ""].join(
+      "\n",
+    ),
+    emptyCsv: "name,value\n",
+  },
 };
 
 describe("list route enumeration", () => {
@@ -208,6 +511,23 @@ describe("list route enumeration", () => {
     expect(missing).toEqual([]);
   });
 
+  test("the search-family lists are on the kit", () => {
+    const routes = KIT_ROUTES.map(([route]) => route);
+    const missing = [
+      "alert list",
+      "ingest-token list",
+      "metric list",
+      "monitor list",
+      "monitor mute list",
+      "source-dataset list",
+      "storage-integration list",
+      "tag list",
+      "tag-key list",
+      "tag-value list",
+    ].filter((route) => !routes.includes(route));
+    expect(missing).toEqual([]);
+  });
+
   test("every kit route has a fixture, and every fixture a kit route", () => {
     const kit = KIT_ROUTES.map(([route]) => route).sort();
     expect(kit.filter((route) => !(route in FIXTURES))).toEqual([]);
@@ -222,9 +542,9 @@ interface Page {
 }
 
 /**
- * Run a kit command with `fetchPage` replaced by a stub returning `page`. The
- * page size is 2 through the spec's default, so `flags.limit` stays unset
- * unless the caller passes one.
+ * Run a kit command with `fetchPage` replaced by a stub returning `page`, plus
+ * the route's example envelope. The page size is 2 through the spec's
+ * default, so `flags.limit` stays unset unless the caller passes one.
  */
 async function runWithPage(
   command: unknown,
@@ -236,7 +556,8 @@ async function runWithPage(
   const runner = createListRunner({
     ...spec,
     defaultLimit: 2,
-    fetchPage: () => Promise.resolve(page),
+    fetchPage: () =>
+      Promise.resolve({ ...page, envelope: spec.exampleEnvelope?.(page.rows) }),
   });
   const ctx = createMockContext();
   await runner.call(ctx.context, flags);
@@ -451,6 +772,171 @@ for (const [route, command] of KIT_ROUTES) {
   const fixture = FIXTURES[route];
   if (fixture) describeKitRoute(route, command, fixture);
 }
+
+/**
+ * Each kit route's `--limit` as it was before the kit: the upper bound, the
+ * page size when the flag is omitted, and whether a fraction is accepted.
+ */
+const LIMITS: Record<
+  string,
+  { max: number; default: number; fractional: boolean }
+> = {
+  "alert list": { max: 1000, default: 100, fractional: true },
+  "dashboard list": { max: 100, default: 100, fractional: true },
+  "dataset list": { max: 1000, default: 100, fractional: true },
+  "inbound-share list": { max: 100, default: 100, fractional: false },
+  "ingest-token list": { max: 100, default: 100, fractional: false },
+  "metric list": { max: 1000, default: 100, fractional: true },
+  "monitor list": { max: 1000, default: 100, fractional: true },
+  "monitor mute list": { max: 1000, default: 100, fractional: true },
+  "source-dataset list": { max: 100, default: 100, fractional: false },
+  "storage-integration list": { max: 100, default: 100, fractional: false },
+  "tag list": { max: 100, default: 10, fractional: true },
+  "tag-key list": { max: 100, default: 10, fractional: true },
+  "tag-value list": { max: 100, default: 25, fractional: true },
+};
+
+/** Routes that never took `--offset`. */
+const NO_OFFSET = ["tag list", "tag-key list", "tag-value list"];
+
+describe("list flag parsing", () => {
+  test("every kit route has its limits pinned", () => {
+    const kit = KIT_ROUTES.map(([route]) => route).sort();
+    expect(Object.keys(LIMITS).sort()).toEqual(kit);
+  });
+
+  for (const [route, command] of KIT_ROUTES) {
+    const limits = LIMITS[route];
+    if (!limits) continue;
+
+    describe(route, () => {
+      /** Parse `argv` with the route's real flags; nothing is fetched. */
+      async function accept(argv: string[]) {
+        const seen: { query: { limit: number }; flags: ListKitFlags }[] = [];
+        const probe = defineListCommand({
+          ...getListSpec(command)!,
+          experimental: false,
+          deps: {},
+          fetchPage: (query: { limit: number }, flags: ListKitFlags) => {
+            seen.push({ query, flags });
+            return Promise.resolve({ rows: [] });
+          },
+        });
+        const ctx = createMockContext();
+        await run(buildApplication(probe, { name: "t" }), argv, ctx.context);
+        return { seen, stderr: ctx.stderr.join("") };
+      }
+
+      test("accepts --json, --format csv and -l", async () => {
+        const json = await accept(["--json"]);
+        expect(json.seen[0]?.flags.json).toBe(true);
+        const csv = await accept(["--format", "csv"]);
+        expect(csv.seen[0]?.flags.format).toBe("csv");
+        const short = await accept(["-l", "2"]);
+        expect(short.seen[0]?.query.limit).toBe(2);
+      });
+
+      test("an omitted --limit gives the default page size", async () => {
+        const out = await accept([]);
+        expect(out.seen).toHaveLength(1);
+        expect(out.seen[0]?.query.limit).toBe(limits.default);
+        const functionForm =
+          typeof getListSpec(command)!.paginate === "function";
+        expect(out.seen[0]?.flags.limit).toBe(
+          functionForm ? undefined : limits.default,
+        );
+      });
+
+      test(`--limit 2.5 is ${limits.fractional ? "accepted" : "rejected"}`, async () => {
+        const out = await accept(["--limit", "2.5"]);
+        expect(out.seen.map((s) => s.query.limit)).toEqual(
+          limits.fractional ? [2.5] : [],
+        );
+      });
+    });
+  }
+
+  describe("rejected arguments, through the real app", () => {
+    const realFetch = globalThis.fetch;
+    const previous = process.env.OBSERVE_CLI_EXPERIMENTAL;
+    let fetchCalls = 0;
+
+    beforeAll(() => {
+      process.env.OBSERVE_CLI_EXPERIMENTAL = "1";
+      globalThis.fetch = (() => {
+        fetchCalls++;
+        throw new Error("no network in parse tests");
+      }) as unknown as typeof fetch;
+    });
+
+    afterAll(() => {
+      globalThis.fetch = realFetch;
+      if (previous === undefined) delete process.env.OBSERVE_CLI_EXPERIMENTAL;
+      else process.env.OBSERVE_CLI_EXPERIMENTAL = previous;
+      expect(fetchCalls).toBe(0);
+    });
+
+    async function reject(route: string, extra: string[]) {
+      const ctx = createMockContext();
+      await run(app, [...route.split(" "), ...extra], ctx.context);
+      return {
+        stdout: ctx.stdout.join(""),
+        stderr: ctx.stderr.join(""),
+        exitCode: ctx.getExitCode(),
+      };
+    }
+
+    for (const [route, command] of KIT_ROUTES) {
+      const limits = LIMITS[route];
+      if (!limits) continue;
+      const message = `Limit must be between 1 and ${limits.max}`;
+      const flags = flagsOf(command);
+
+      describe(route, () => {
+        const cases: [string, string[], string][] = [
+          ["--limit 0", ["--limit", "0"], message],
+          [
+            `--limit ${limits.max + 1}`,
+            ["--limit", String(limits.max + 1)],
+            message,
+          ],
+          [
+            "an unknown flag",
+            ["--no-such-flag"],
+            "No flag registered for --no-such-flag",
+          ],
+        ];
+        if (!limits.fractional) {
+          cases.push(["--limit 2.5", ["--limit", "2.5"], message]);
+        }
+        if ("fields" in flags) {
+          cases.push([
+            "an invalid --fields value",
+            ["--fields", "bogus"],
+            'Invalid field: "bogus". Available fields: ',
+          ]);
+        }
+        if (NO_OFFSET.includes(route)) {
+          cases.push([
+            "--offset",
+            ["--offset", "5"],
+            "No flag registered for --offset",
+          ]);
+        }
+
+        for (const [name, argv, expected] of cases) {
+          test(`rejects ${name}`, async () => {
+            const out = await reject(route, argv);
+            expect(out.stderr).toContain(expected);
+            expect(out.exitCode ?? 0).not.toBe(0);
+            expect(out.stdout).toBe("");
+            expect(fetchCalls).toBe(0);
+          });
+        }
+      });
+    }
+  });
+});
 
 // The shared checks also have to cope with commands that do not always
 // paginate, which no route needs yet.

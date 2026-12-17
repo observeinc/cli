@@ -1,46 +1,37 @@
-import { defineCommand } from "../../lib/stricli-wrappers";
 import chalk from "chalk";
-import type { LocalContext } from "../../context";
 import { listMonitors } from "../../rest/monitor/list-monitors";
-import { type MonitorListItem, MonitorRuleKind } from "../../rest/generated";
+import {
+  MonitorAlertState,
+  MonitorHealth,
+  type MonitorListItem,
+  MonitorMuteState,
+  MonitorRollupStatus,
+  MonitorRuleKind,
+} from "../../rest/generated";
 import { ruleKindColor } from "./monitor-utils";
 import { loadConfig } from "../../lib/config";
-import { formatApiError } from "../../lib/format-error";
-import { muteStatusWriter } from "../../lib/writer";
 import {
-  formatTable,
-  createColumnHelper,
-  type ColumnDef,
-} from "../../lib/formatters/table";
-import { renderAsCSV } from "../../lib/formatters/csv";
-import { parseNonNegativeInt } from "../../lib/parsers";
+  createListRunner,
+  defineListCommand,
+  type ColumnSpec,
+  type ListCommandSpec,
+  type ListKitFlags,
+  type ListPage,
+} from "../../lib/list-command";
 
-type OutputFormat = "json" | "csv";
 type SortField = "id" | "name" | "kind" | "disabled";
 
-interface ListMonitorsFlags {
+interface ListMonitorsFlags extends ListKitFlags {
   match?: string;
   kind?: MonitorRuleKind[];
   disabled?: boolean;
   sort?: SortField;
-  format?: OutputFormat;
-  json?: boolean;
   fields?: FieldName[];
-  limit?: number;
-  offset?: number;
 }
 
 const MAX_LIMIT = 1000;
 const MIN_LIMIT = 1;
 const DEFAULT_LIMIT = 100;
-
-function parseLimit(value: string): number {
-  const num = Number(value);
-  if (isNaN(num) || num < MIN_LIMIT || num > MAX_LIMIT) {
-    throw new Error(`Limit must be between ${MIN_LIMIT} and ${MAX_LIMIT}`);
-  }
-  return num;
-}
 
 const AVAILABLE_FIELDS = [
   "id",
@@ -83,109 +74,76 @@ function sortMonitors(
   });
 }
 
-const col = createColumnHelper<MonitorListItem>();
-
-const FIELD_COLUMNS = {
-  id: col.accessor((row) => row.id, {
-    header: "ID",
-  }),
-  name: col.accessor((row) => row.name, {
-    header: "NAME",
-  }),
-  description: col.accessor((row) => row.description ?? "-", {
+/** The columns `--fields` can pick; they also give the header of an empty csv. */
+const COLUMNS: ColumnSpec<MonitorListItem>[] = [
+  { key: "id", header: "ID", value: (row) => row.id },
+  { key: "name", header: "NAME", value: (row) => row.name },
+  {
+    key: "description",
     header: "DESCRIPTION",
-  }),
-  ruleKind: col.accessor((row) => row.ruleKind, {
+    value: (row) => row.description ?? "-",
+  },
+  {
+    key: "ruleKind",
     header: "KIND",
-    format: (value) => ruleKindColor(value),
-  }),
-  disabled: col.accessor((row) => row.disabled, {
+    value: (row) => row.ruleKind,
+    table: { format: (value: MonitorRuleKind) => ruleKindColor(value) },
+  },
+  {
+    key: "disabled",
     header: "DISABLED",
-    format: (value) => (value ? chalk.yellow("Yes") : chalk.dim("No")),
-  }),
-} satisfies Record<FieldName, ColumnDef<MonitorListItem>>;
+    value: (row) => row.disabled,
+    table: {
+      format: (value: boolean) =>
+        value ? chalk.yellow("Yes") : chalk.dim("No"),
+    },
+  },
+];
+
+/** How many monitors matched before `--offset` and `--limit` were applied. */
+interface MonitorEnvelope {
+  totalBeforePaging: number;
+}
 
 export interface ListMonitorsDeps {
   loadConfig?: typeof loadConfig;
   listMonitors?: typeof listMonitors;
 }
 
-export async function list(
-  this: LocalContext,
-  flags: ListMonitorsFlags,
-  deps: ListMonitorsDeps = {},
-): Promise<void> {
-  const {
-    loadConfig: loadConfigImpl = loadConfig,
-    listMonitors: listMonitorsImpl = listMonitors,
-  } = deps;
-  const { process, writer: _writer } = this;
+const DEFAULT_DEPS: Required<ListMonitorsDeps> = { loadConfig, listMonitors };
 
-  const format = flags.json ? ("json" as const) : flags.format;
-  const writer = muteStatusWriter(_writer, {
-    muted: format === "json" || format === "csv",
+async function fetchPage(
+  query: { limit: number; offset: number; announce: () => void },
+  flags: ListMonitorsFlags,
+  deps: Required<ListMonitorsDeps>,
+): Promise<ListPage<MonitorListItem, MonitorEnvelope>> {
+  const config = deps.loadConfig();
+  query.announce();
+
+  let monitors = await deps.listMonitors({
+    config,
+    nameSubstring: flags.match,
   });
 
-  try {
-    const config = loadConfigImpl();
-
-    writer.info("Searching monitors...");
-
-    let monitors = await listMonitorsImpl({
-      config,
-      nameSubstring: flags.match,
-    });
-
-    if (flags.kind) {
-      const filterKinds = flags.kind;
-      monitors = monitors.filter((m) => filterKinds.includes(m.ruleKind));
-    }
-
-    if (flags.disabled != null) {
-      monitors = monitors.filter((m) => m.disabled === flags.disabled);
-    }
-
-    if (flags.sort) {
-      monitors = sortMonitors(monitors, flags.sort);
-    }
-
-    const limit = flags.limit ?? DEFAULT_LIMIT;
-    const start = flags.offset ?? 0;
-    const totalBeforePaging = monitors.length;
-    monitors = monitors.slice(start, start + limit);
-
-    const fieldNames = flags.fields ?? DEFAULT_FIELDS;
-
-    if (format === "json") {
-      writer.write(JSON.stringify(monitors, null, 2));
-      return;
-    }
-
-    if (format === "csv") {
-      writer.write(renderAsCSV(monitors));
-      return;
-    }
-
-    if (monitors.length === 0) {
-      writer.warn("No monitors found.");
-      return;
-    }
-
-    writer.write(chalk.green(`Found ${totalBeforePaging} monitor(s):\n`));
-
-    const columns = fieldNames.map((field) => FIELD_COLUMNS[field]);
-    writer.write(formatTable(monitors, columns));
-
-    if (monitors.length === limit) {
-      const nextOffset = start + limit;
-      writer.info(
-        `\nMore results may be available. Use --offset ${nextOffset} to see the next page.`,
-      );
-    }
-  } catch (error) {
-    writer.error(`Error: ${await formatApiError(error)}`);
-    process.exitCode = 1;
+  if (flags.kind) {
+    const filterKinds = flags.kind;
+    monitors = monitors.filter((m) => filterKinds.includes(m.ruleKind));
   }
+
+  if (flags.disabled != null) {
+    monitors = monitors.filter((m) => m.disabled === flags.disabled);
+  }
+
+  if (flags.sort) {
+    monitors = sortMonitors(monitors, flags.sort);
+  }
+
+  const limit = query.limit;
+  const start = query.offset;
+  const totalBeforePaging = monitors.length;
+  monitors = monitors.slice(start, start + limit);
+
+  return { rows: monitors, envelope: { totalBeforePaging } };
 }
 
 const VALID_KINDS = Object.values(MonitorRuleKind);
@@ -216,75 +174,102 @@ function parseFields(value: string): FieldName[] {
   return fields;
 }
 
-export const listCommand = defineCommand({
+const spec: ListCommandSpec<
+  MonitorListItem,
+  ListMonitorsFlags,
+  Required<ListMonitorsDeps>,
+  MonitorEnvelope
+> = {
+  noun: "monitor",
   experimental: true,
-  loader: async () => list,
-  parameters: {
-    positional: {
-      kind: "tuple",
-      parameters: [],
+  status: "Searching monitors...",
+  columns: COLUMNS,
+  tableKeys: (flags) => flags.fields ?? DEFAULT_FIELDS,
+  // The count is every match, not just the page shown.
+  summary: ({ rows, page }) =>
+    chalk.green(
+      `Found ${page.envelope?.totalBeforePaging ?? rows.length} monitor(s):\n`,
+    ),
+  exampleEnvelope: (rows) => ({ totalBeforePaging: rows.length }),
+  flags: {
+    match: {
+      kind: "parsed",
+      parse: String,
+      brief: "Search monitors by name substring",
+      optional: true,
     },
-    flags: {
-      match: {
-        kind: "parsed",
-        parse: String,
-        brief: "Search monitors by name substring",
-        optional: true,
-      },
-      kind: {
-        kind: "parsed",
-        parse: parseKind,
-        brief: `Filter by rule kind(s): ${VALID_KINDS.join(", ")}`,
-        optional: true,
-      },
-      disabled: {
-        kind: "boolean",
-        brief:
-          "Filter by disabled status (--disabled shows only disabled, --no-disabled shows only enabled)",
-        optional: true,
-      },
-      sort: {
-        kind: "enum",
-        values: ["id", "name", "kind", "disabled"],
-        brief: "Sort results by field",
-        optional: true,
-      },
-      format: {
-        kind: "enum",
-        values: ["json", "csv"],
-        brief: "Output format (json, csv)",
-        optional: true,
-      },
-      json: {
-        kind: "boolean",
-        brief: "Output as JSON (shorthand for --format=json)",
-        optional: true,
-      },
-      fields: {
-        kind: "parsed",
-        parse: parseFields,
-        brief: `Comma-separated list of fields: ${AVAILABLE_FIELDS.join(", ")}`,
-        optional: true,
-      },
-      limit: {
-        kind: "parsed",
-        parse: parseLimit,
-        brief: `Maximum monitors to return (${MIN_LIMIT}-${MAX_LIMIT}, default ${DEFAULT_LIMIT})`,
-        optional: true,
-      },
-      offset: {
-        kind: "parsed",
-        parse: parseNonNegativeInt,
-        brief: "Offset for pagination (skip this many results)",
-        optional: true,
-      },
+    kind: {
+      kind: "parsed",
+      parse: parseKind,
+      brief: `Filter by rule kind(s): ${VALID_KINDS.join(", ")}`,
+      optional: true,
     },
-    aliases: {
-      m: "match",
-      s: "sort",
+    disabled: {
+      kind: "boolean",
+      brief:
+        "Filter by disabled status (--disabled shows only disabled, --no-disabled shows only enabled)",
+      optional: true,
+    },
+    sort: {
+      kind: "enum",
+      values: ["id", "name", "kind", "disabled"],
+      brief: "Sort results by field",
+      optional: true,
+    },
+    fields: {
+      kind: "parsed",
+      parse: parseFields,
+      brief: `Comma-separated list of fields: ${AVAILABLE_FIELDS.join(", ")}`,
+      optional: true,
     },
   },
+  aliases: {
+    m: "match",
+    s: "sort",
+  },
+  exampleRow: {
+    id: "41000200",
+    name: "High CPU",
+    label: "High CPU",
+    description: null,
+    disabled: false,
+    ruleKind: MonitorRuleKind.Threshold,
+    monitorVersion: "1",
+    createdBy: { id: "1" },
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedBy: { id: "1" },
+    updatedAt: "2026-01-02T00:00:00Z",
+    disabledDetail: null,
+    scheduled: false,
+    rollupStatus: MonitorRollupStatus.Running,
+    health: MonitorHealth.Running,
+    governorState: null,
+    alertState: MonitorAlertState.Never,
+    aiTriagingMode: null,
+    muteState: MonitorMuteState.NotMuted,
+    mutedUntil: null,
+    muteCount: 0,
+    lastErrorTime: null,
+    lastAlarmTime: null,
+    lastWarnTime: null,
+    managedBy: null,
+    objectTags: {},
+  },
+  // The flag has no default, so an omitted --limit stays omitted, as before;
+  // the page size is still `defaultLimit`.
+  paginate: () => "offset",
+  defaultLimit: DEFAULT_LIMIT,
+  maxLimit: MAX_LIMIT,
+  // Kept: `--limit 1.5` was never rejected locally.
+  allowFractionalLimit: true,
+  limitBrief: `Maximum monitors to return (${MIN_LIMIT}-${MAX_LIMIT}, default ${DEFAULT_LIMIT})`,
+  deps: DEFAULT_DEPS,
+  fetchPage,
   docs: {
     brief: "Search and list monitors in Observe",
   },
-});
+};
+
+export const list = createListRunner(spec);
+
+export const listCommand = defineListCommand(spec);

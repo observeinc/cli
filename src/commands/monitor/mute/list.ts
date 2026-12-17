@@ -1,34 +1,27 @@
-import { buildCommand } from "@stricli/core";
 import chalk from "chalk";
-import type { LocalContext } from "../../../context";
 import { listMonitorMutes } from "../../../rest/monitor-mute/list-monitor-mutes";
 import {
   type MonitorMuteResource,
+  MonitorMuteScheduleKind,
   MonitorMuteTargetKind,
 } from "../../../rest/generated";
 import { celMatchesInsensitive } from "../../../lib/cel";
 import { loadConfig } from "../../../lib/config";
-import { formatApiError } from "../../../lib/format-error";
-import { muteStatusWriter } from "../../../lib/writer";
-import { parseNonNegativeInt } from "../../../lib/parsers";
 import {
-  formatTable,
-  createColumnHelper,
-  type ColumnDef,
-} from "../../../lib/formatters/table";
-import { renderAsCSV } from "../../../lib/formatters/csv";
+  createListRunner,
+  defineListCommand,
+  type ColumnSpec,
+  type ListCommandSpec,
+  type ListKitFlags,
+  type ListPage,
+} from "../../../lib/list-command";
 
-type OutputFormat = "json" | "csv";
 type SortField = "id" | "label" | "createdAt" | "updatedAt";
 
-interface ListMonitorMutesFlags {
+interface ListMonitorMutesFlags extends ListKitFlags {
   match?: string;
   kind?: MonitorMuteTargetKind;
-  limit: number;
-  offset?: number;
   sort?: SortField;
-  format?: OutputFormat;
-  json?: boolean;
   fields?: FieldName[];
 }
 
@@ -58,125 +51,74 @@ function describeTarget(mute: MonitorMuteResource): string {
     : "Global";
 }
 
-const col = createColumnHelper<MonitorMuteResource>();
-
-const FIELD_COLUMNS = {
-  id: col.accessor((row) => row.id, {
-    header: "ID",
-  }),
-  label: col.accessor((row) => row.label, {
-    header: "LABEL",
-  }),
-  target: col.accessor(describeTarget, {
+/** The columns `--fields` can pick; they also give the header of an empty csv. */
+const COLUMNS: ColumnSpec<MonitorMuteResource>[] = [
+  { key: "id", header: "ID", value: (row) => row.id },
+  { key: "label", header: "LABEL", value: (row) => row.label },
+  {
+    key: "target",
     header: "TARGET",
-    format: (value) =>
-      value === "Global" ? chalk.yellow(value) : chalk.cyan(value),
-  }),
-  monitors: col.accessor(
-    (row) =>
+    value: describeTarget,
+    table: {
+      format: (value: string) =>
+        value === "Global" ? chalk.yellow(value) : chalk.cyan(value),
+    },
+  },
+  {
+    key: "monitors",
+    header: "MONITORS",
+    value: (row) =>
       row.target.kind === MonitorMuteTargetKind.Monitors
         ? row.target.monitors.map((m) => m.id).join(", ") || "-"
         : "-",
-    {
-      header: "MONITORS",
-    },
-  ),
-  schedule: col.accessor((row) => row.schedule.kind, {
-    header: "SCHEDULE",
-  }),
-  start: col.accessor((row) => row.startTime ?? "-", {
-    header: "START",
-  }),
-  end: col.accessor((row) => row.endTime ?? chalk.dim("open-ended"), {
+  },
+  { key: "schedule", header: "SCHEDULE", value: (row) => row.schedule.kind },
+  { key: "start", header: "START", value: (row) => row.startTime ?? "-" },
+  {
+    key: "end",
     header: "END",
-  }),
-} satisfies Record<FieldName, ColumnDef<MonitorMuteResource>>;
+    value: (row) => row.endTime ?? chalk.dim("open-ended"),
+  },
+];
 
 export interface ListMonitorMutesDeps {
   loadConfig?: typeof loadConfig;
 }
 
-export async function list(
-  this: LocalContext,
-  flags: ListMonitorMutesFlags,
-  deps: ListMonitorMutesDeps = {},
-): Promise<void> {
-  const { loadConfig: loadConfigImpl = loadConfig } = deps;
-  const { process, writer: _writer } = this;
+const DEFAULT_DEPS: Required<ListMonitorMutesDeps> = { loadConfig };
 
-  const format = flags.json ? ("json" as const) : flags.format;
-  const writer = muteStatusWriter(_writer, {
-    muted: format === "json" || format === "csv",
+async function fetchPage(
+  query: { limit: number; announce: () => void },
+  flags: ListMonitorMutesFlags,
+  deps: Required<ListMonitorMutesDeps>,
+): Promise<ListPage<MonitorMuteResource>> {
+  const config = deps.loadConfig();
+  query.announce();
+
+  const filters: string[] = [];
+  if (flags.match) {
+    filters.push(celMatchesInsensitive("label", flags.match));
+  }
+  if (flags.kind) {
+    filters.push(`target.kind == "${flags.kind}"`);
+  }
+  const filter = filters.length > 0 ? filters.join(" && ") : undefined;
+
+  const result = await listMonitorMutes({
+    config,
+    filter,
+    limit: query.limit,
+    // Left out of the request when --offset is not given.
+    offset: flags.offset,
+    orderBy: flags.sort,
   });
 
-  try {
-    const config = loadConfigImpl();
-
-    writer.info("Searching monitor mutes...");
-
-    const filters: string[] = [];
-    if (flags.match) {
-      filters.push(celMatchesInsensitive("label", flags.match));
-    }
-    if (flags.kind) {
-      filters.push(`target.kind == "${flags.kind}"`);
-    }
-    const filter = filters.length > 0 ? filters.join(" && ") : undefined;
-
-    const result = await listMonitorMutes({
-      config,
-      filter,
-      limit: flags.limit,
-      offset: flags.offset,
-      orderBy: flags.sort,
-    });
-
-    const mutes = result.monitorMutes;
-    const fieldNames = flags.fields ?? DEFAULT_FIELDS;
-
-    if (format === "json") {
-      writer.write(JSON.stringify(mutes, null, 2));
-      return;
-    }
-
-    if (format === "csv") {
-      writer.write(renderAsCSV(mutes));
-      return;
-    }
-
-    if (mutes.length === 0) {
-      writer.warn("No monitor mutes found.");
-      return;
-    }
-
-    writer.write(chalk.green(`Found ${mutes.length} monitor mute(s):\n`));
-
-    const columns = fieldNames.map((field) => FIELD_COLUMNS[field]);
-    writer.write(formatTable(mutes, columns));
-
-    if (mutes.length === flags.limit) {
-      const nextOffset = (flags.offset ?? 0) + flags.limit;
-      writer.info(
-        `\nMore results may be available. Use --offset ${nextOffset} to see the next page.`,
-      );
-    }
-  } catch (error) {
-    writer.error(`Error: ${await formatApiError(error)}`);
-    process.exitCode = 1;
-  }
+  return { rows: result.monitorMutes };
 }
 
 const MAX_LIMIT = 1000;
 const MIN_LIMIT = 1;
 const DEFAULT_LIMIT = 100;
-
-function parseLimit(value: string): number {
-  const num = Number(value);
-  if (isNaN(num) || num < MIN_LIMIT || num > MAX_LIMIT) {
-    throw new Error(`Limit must be between ${MIN_LIMIT} and ${MAX_LIMIT}`);
-  }
-  return num;
-}
 
 function parseFields(value: string): FieldName[] {
   const fields = value.split(",").map((f) => f.trim()) as FieldName[];
@@ -201,70 +143,80 @@ function parseKind(value: string): MonitorMuteTargetKind {
   return value as MonitorMuteTargetKind;
 }
 
-export const listCommand = buildCommand({
-  loader: async () => list,
-  parameters: {
-    positional: {
-      kind: "tuple",
-      parameters: [],
+const spec: ListCommandSpec<
+  MonitorMuteResource,
+  ListMonitorMutesFlags,
+  Required<ListMonitorMutesDeps>
+> = {
+  noun: "monitor mute",
+  status: "Searching monitor mutes...",
+  columns: COLUMNS,
+  tableKeys: (flags) => flags.fields ?? DEFAULT_FIELDS,
+  flags: {
+    match: {
+      kind: "parsed",
+      parse: String,
+      brief: "Search mute rules by label substring",
+      optional: true,
     },
-    flags: {
-      match: {
-        kind: "parsed",
-        parse: String,
-        brief: "Search mute rules by label substring",
-        optional: true,
-      },
-      kind: {
-        kind: "parsed",
-        parse: parseKind,
-        brief: `Filter by target kind: ${VALID_KINDS.join(", ")}`,
-        optional: true,
-      },
-      limit: {
-        kind: "parsed",
-        parse: parseLimit,
-        brief: `Maximum number of mute rules to return (${MIN_LIMIT}-${MAX_LIMIT})`,
-        default: String(DEFAULT_LIMIT),
-      },
-      offset: {
-        kind: "parsed",
-        parse: parseNonNegativeInt,
-        brief: "Offset for pagination (skip this many results)",
-        optional: true,
-      },
-      sort: {
-        kind: "enum",
-        values: ["id", "label", "createdAt", "updatedAt"],
-        brief:
-          "Sort results by field (prefix with - for descending, e.g. -createdAt)",
-        optional: true,
-      },
-      format: {
-        kind: "enum",
-        values: ["json", "csv"],
-        brief: "Output format (json, csv)",
-        optional: true,
-      },
-      json: {
-        kind: "boolean",
-        brief: "Output as JSON (shorthand for --format=json)",
-        optional: true,
-      },
-      fields: {
-        kind: "parsed",
-        parse: parseFields,
-        brief: `Comma-separated list of fields: ${AVAILABLE_FIELDS.join(", ")}`,
-        optional: true,
-      },
+    kind: {
+      kind: "parsed",
+      parse: parseKind,
+      brief: `Filter by target kind: ${VALID_KINDS.join(", ")}`,
+      optional: true,
     },
-    aliases: {
-      m: "match",
-      l: "limit",
-      s: "sort",
+    sort: {
+      kind: "enum",
+      values: ["id", "label", "createdAt", "updatedAt"],
+      brief:
+        "Sort results by field (prefix with - for descending, e.g. -createdAt)",
+      optional: true,
+    },
+    fields: {
+      kind: "parsed",
+      parse: parseFields,
+      brief: `Comma-separated list of fields: ${AVAILABLE_FIELDS.join(", ")}`,
+      optional: true,
     },
   },
+  aliases: {
+    m: "match",
+    s: "sort",
+  },
+  exampleRow: {
+    id: "41000500",
+    label: "Snooze checkout",
+    description: null,
+    target: { kind: MonitorMuteTargetKind.Monitors, monitors: [{ id: "42" }] },
+    schedule: {
+      kind: MonitorMuteScheduleKind.OneTime,
+      oneTime: {
+        startTime: "2026-07-01T00:00:00Z",
+        endTime: "2026-07-02T00:00:00Z",
+      },
+      recurring: null,
+    },
+    filter: null,
+    startTime: "2026-07-01T00:00:00Z",
+    endTime: "2026-07-02T00:00:00Z",
+    createdBy: { id: "1" },
+    createdAt: "2026-06-30T00:00:00Z",
+    updatedBy: { id: "1" },
+    updatedAt: "2026-06-30T00:00:00Z",
+  },
+  paginate: "offset",
+  defaultLimit: DEFAULT_LIMIT,
+  maxLimit: MAX_LIMIT,
+  // Kept: `--limit 1.5` was never rejected locally.
+  allowFractionalLimit: true,
+  limitBrief: `Maximum number of mute rules to return (${MIN_LIMIT}-${MAX_LIMIT})`,
+  deps: DEFAULT_DEPS,
+  fetchPage,
   docs: {
     brief: "Search and list monitor mute rules in Observe",
   },
-});
+};
+
+export const list = createListRunner(spec);
+
+export const listCommand = defineListCommand(spec);

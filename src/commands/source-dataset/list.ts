@@ -1,35 +1,32 @@
-import { defineCommand } from "../../lib/stricli-wrappers";
 import chalk from "chalk";
-import type { LocalContext } from "../../context";
 import { listSourceDatasets } from "../../rest/source-dataset/list-source-datasets";
-import type { SourceDatasetResource } from "../../rest/generated";
+import {
+  DatasetAccelerationState,
+  DatasetAccelerationType,
+  DatasetContentType,
+  DatasetStorage,
+  type SourceDatasetResource,
+  SourceDatasetIngestStatus,
+  SourceDatasetKindRead,
+  SourceDatasetSchemaTypeRead,
+} from "../../rest/generated";
 import { celFuzzyContains, combineFilters } from "../../lib/cel";
 import { loadConfig } from "../../lib/config";
-import { formatApiError } from "../../lib/format-error";
-import { muteStatusWriter } from "../../lib/writer";
+import { makeFieldListParser, makeSortFieldParser } from "../../lib/parsers";
 import {
-  makeFieldListParser,
-  makeSortFieldParser,
-  parseNonNegativeInt,
-} from "../../lib/parsers";
-import {
-  formatTable,
-  createColumnHelper,
-  type ColumnDef,
-} from "../../lib/formatters/table";
-import { renderAsCSV } from "../../lib/formatters/csv";
+  createListRunner,
+  defineListCommand,
+  type ColumnSpec,
+  type ListCommandSpec,
+  type ListKitFlags,
+  type ListPage,
+} from "../../lib/list-command";
 
-type OutputFormat = "json" | "csv";
-
-interface ListSourceDatasetsFlags {
+interface ListSourceDatasetsFlags extends ListKitFlags {
   match?: string;
   filter?: string;
   sort?: string;
-  limit: number;
-  offset?: number;
   expand?: boolean;
-  format?: OutputFormat;
-  json?: boolean;
   fields?: FieldName[];
 }
 
@@ -65,212 +62,186 @@ const INGEST_STATS_FIELDS: ReadonlySet<FieldName> = new Set([
   "lastIngest",
 ]);
 
-const col = createColumnHelper<SourceDatasetResource>();
-
-const FIELD_COLUMNS = {
-  id: col.accessor((row) => row.id, {
+/** The columns `--fields` can pick; they also give the header of an empty csv. */
+const COLUMNS: ColumnSpec<SourceDatasetResource>[] = [
+  {
+    key: "id",
     header: "ID",
-    format: (value) => chalk.cyan(value),
-  }),
-  label: col.accessor((row) => row.label, { header: "NAME" }),
-  type: col.accessor((row) => row.dataSource.ingest?.schemaType ?? "", {
+    value: (row) => row.id,
+    table: { format: (value: string) => chalk.cyan(value) },
+  },
+  { key: "label", header: "NAME", value: (row) => row.label },
+  {
+    key: "type",
     header: "TYPE",
-    format: (value) => chalk.dim(value),
-  }),
-  storage: col.accessor((row) => row.dataSource.ingest?.storage ?? "", {
+    value: (row) => row.dataSource.ingest?.schemaType ?? "",
+    table: { format: (value: string) => chalk.dim(value) },
+  },
+  {
+    key: "storage",
     header: "STORAGE",
-  }),
-  status: col.accessor((row) => row.ingestStatus, { header: "STATUS" }),
-  description: col.accessor((row) => row.description ?? "", {
+    value: (row) => row.dataSource.ingest?.storage ?? "",
+  },
+  { key: "status", header: "STATUS", value: (row) => row.ingestStatus },
+  {
+    key: "description",
     header: "DESCRIPTION",
-    flex: true,
-  }),
-  createdAt: col.accessor((row) => row.createdAt, { header: "CREATED" }),
-  updatedAt: col.accessor((row) => row.updatedAt, { header: "UPDATED" }),
-  observationsLastHour: col.accessor(
-    (row) => String(row.ingestStats?.observationsLastHour ?? "-"),
-    { header: "OBSERVATIONS (1H)" },
-  ),
-  bytesLastHour: col.accessor(
-    (row) => String(row.ingestStats?.bytesLastHour ?? "-"),
-    { header: "BYTES (1H)" },
-  ),
-  lastIngest: col.accessor((row) => row.ingestStats?.lastIngest ?? "-", {
+    value: (row) => row.description ?? "",
+    table: { flex: true },
+  },
+  { key: "createdAt", header: "CREATED", value: (row) => row.createdAt },
+  { key: "updatedAt", header: "UPDATED", value: (row) => row.updatedAt },
+  {
+    key: "observationsLastHour",
+    header: "OBSERVATIONS (1H)",
+    value: (row) => String(row.ingestStats?.observationsLastHour ?? "-"),
+  },
+  {
+    key: "bytesLastHour",
+    header: "BYTES (1H)",
+    value: (row) => String(row.ingestStats?.bytesLastHour ?? "-"),
+  },
+  {
+    key: "lastIngest",
     header: "LAST INGEST",
-  }),
-} satisfies Record<FieldName, ColumnDef<SourceDatasetResource>>;
+    value: (row) => row.ingestStats?.lastIngest ?? "-",
+  },
+];
 
 export interface ListSourceDatasetsDeps {
   loadConfig?: typeof loadConfig;
   listSourceDatasets?: typeof listSourceDatasets;
 }
 
-export async function list(
-  this: LocalContext,
+const DEFAULT_DEPS: Required<ListSourceDatasetsDeps> = {
+  loadConfig,
+  listSourceDatasets,
+};
+
+async function fetchPage(
+  query: { limit: number; announce: () => void },
   flags: ListSourceDatasetsFlags,
-  deps: ListSourceDatasetsDeps = {},
-): Promise<void> {
-  const {
-    loadConfig: loadConfigImpl = loadConfig,
-    listSourceDatasets: listSD = listSourceDatasets,
-  } = deps;
-  const format = flags.json ? ("json" as const) : flags.format;
-  const { process, writer: _writer } = this;
-  const writer = muteStatusWriter(_writer, {
-    muted: format === "json" || format === "csv",
+  deps: Required<ListSourceDatasetsDeps>,
+): Promise<ListPage<SourceDatasetResource>> {
+  const config = deps.loadConfig();
+  query.announce();
+
+  const filter = combineFilters([
+    flags.match ? celFuzzyContains("label", flags.match) : undefined,
+    flags.filter,
+  ]);
+
+  const fieldNames = flags.fields ?? DEFAULT_FIELDS;
+  const wantsIngestStats = fieldNames.some((f) => INGEST_STATS_FIELDS.has(f));
+
+  const response = await deps.listSourceDatasets({
+    config,
+    filter,
+    orderBy: flags.sort,
+    limit: query.limit,
+    // Left out of the request when --offset is not given.
+    offset: flags.offset,
+    expand: flags.expand ?? (wantsIngestStats ? true : undefined),
   });
 
-  try {
-    const config = loadConfigImpl();
-
-    writer.info("Fetching source datasets...");
-
-    const filter = combineFilters([
-      flags.match ? celFuzzyContains("label", flags.match) : undefined,
-      flags.filter,
-    ]);
-
-    const fieldNames = flags.fields ?? DEFAULT_FIELDS;
-    const wantsIngestStats = fieldNames.some((f) => INGEST_STATS_FIELDS.has(f));
-
-    const response = await listSD({
-      config,
-      filter,
-      orderBy: flags.sort,
-      limit: flags.limit,
-      offset: flags.offset,
-      expand: flags.expand ?? (wantsIngestStats ? true : undefined),
-    });
-    const datasets = response.sourceDatasets;
-
-    if (format === "json") {
-      writer.write(JSON.stringify(datasets, null, 2));
-      return;
-    }
-
-    if (format === "csv") {
-      writer.write(renderAsCSV(datasets));
-      return;
-    }
-
-    if (datasets.length === 0) {
-      writer.warn("No source datasets found.");
-      return;
-    }
-
-    const totalCount = response.meta.totalCount;
-    const summary =
-      totalCount >= 0
-        ? `Found ${datasets.length} source dataset(s) (${totalCount} total):\n`
-        : `Found ${datasets.length} source dataset(s):\n`;
-    writer.write(chalk.green(summary));
-    writer.write(
-      formatTable(
-        datasets,
-        fieldNames.map((field) => FIELD_COLUMNS[field]),
-      ),
-    );
-
-    const nextOffset = (flags.offset ?? 0) + datasets.length;
-    const more =
-      totalCount >= 0
-        ? nextOffset < totalCount
-        : datasets.length === flags.limit;
-    if (more) {
-      writer.info(
-        `\nMore results may be available. Use --offset ${nextOffset} to see the next page.`,
-      );
-    }
-  } catch (error) {
-    writer.error(`Error: ${await formatApiError(error)}`);
-    process.exitCode = 1;
-  }
+  const totalCount = response.meta.totalCount;
+  return {
+    rows: response.sourceDatasets,
+    total: totalCount >= 0 ? totalCount : undefined,
+  };
 }
 
 // The API caps a page at 100 without an error.
 const MAX_LIMIT = 100;
-const MIN_LIMIT = 1;
 const DEFAULT_LIMIT = 100;
 
-function parseLimit(value: string): number {
-  const num = Number(value);
-  if (!Number.isInteger(num) || num < MIN_LIMIT || num > MAX_LIMIT) {
-    throw new Error(`Limit must be between ${MIN_LIMIT} and ${MAX_LIMIT}`);
-  }
-  return num;
-}
-
-export const listCommand = defineCommand({
+const spec: ListCommandSpec<
+  SourceDatasetResource,
+  ListSourceDatasetsFlags,
+  Required<ListSourceDatasetsDeps>
+> = {
+  noun: "source dataset",
   experimental: true,
-  loader: async () => list,
-  parameters: {
-    positional: {
-      kind: "tuple",
-      parameters: [],
+  columns: COLUMNS,
+  tableKeys: (flags) => flags.fields ?? DEFAULT_FIELDS,
+  flags: {
+    match: {
+      kind: "parsed",
+      parse: String,
+      brief: "Filter by name substring (case-insensitive)",
+      optional: true,
     },
-    flags: {
-      match: {
-        kind: "parsed",
-        parse: String,
-        brief: "Filter by name substring (case-insensitive)",
-        optional: true,
-      },
-      filter: {
-        kind: "parsed",
-        parse: String,
-        brief: 'Filter with a CEL expression (e.g. label.matches("^Logs/"))',
-        optional: true,
-      },
-      sort: {
-        kind: "parsed",
-        parse: makeSortFieldParser(SORT_FIELDS),
-        brief: `Sort results by field: ${SORT_FIELDS.join(", ")} (default label; prefix with - for descending, e.g. --sort=-updatedAt)`,
-        optional: true,
-      },
-      limit: {
-        kind: "parsed",
-        parse: parseLimit,
-        brief: `Maximum number of source datasets to return (${MIN_LIMIT}-${MAX_LIMIT})`,
-        default: String(DEFAULT_LIMIT),
-      },
-      offset: {
-        kind: "parsed",
-        parse: parseNonNegativeInt,
-        brief: "Offset for pagination (skip this many results)",
-        optional: true,
-      },
-      expand: {
-        kind: "boolean",
-        brief:
-          "Include ingest stats for the last hour (set for you when --fields asks for one)",
-        optional: true,
-      },
-      format: {
-        kind: "enum",
-        values: ["json", "csv"],
-        brief: "Output format (json, csv)",
-        optional: true,
-      },
-      json: {
-        kind: "boolean",
-        brief: "Output as JSON (shorthand for --format=json)",
-        optional: true,
-      },
-      fields: {
-        kind: "parsed",
-        parse: makeFieldListParser(AVAILABLE_FIELDS),
-        brief: `Comma-separated list of fields to display (${AVAILABLE_FIELDS.join(", ")})`,
-        optional: true,
-      },
+    filter: {
+      kind: "parsed",
+      parse: String,
+      brief: 'Filter with a CEL expression (e.g. label.matches("^Logs/"))',
+      optional: true,
     },
-    aliases: {
-      m: "match",
-      f: "filter",
-      l: "limit",
-      s: "sort",
+    sort: {
+      kind: "parsed",
+      parse: makeSortFieldParser(SORT_FIELDS),
+      brief: `Sort results by field: ${SORT_FIELDS.join(", ")} (default label; prefix with - for descending, e.g. --sort=-updatedAt)`,
+      optional: true,
+    },
+    expand: {
+      kind: "boolean",
+      brief:
+        "Include ingest stats for the last hour (set for you when --fields asks for one)",
+      optional: true,
+    },
+    fields: {
+      kind: "parsed",
+      parse: makeFieldListParser(AVAILABLE_FIELDS),
+      brief: `Comma-separated list of fields to display (${AVAILABLE_FIELDS.join(", ")})`,
+      optional: true,
     },
   },
+  aliases: {
+    m: "match",
+    f: "filter",
+    s: "sort",
+  },
+  exampleRow: {
+    id: "41000001",
+    label: "Logs/checkout",
+    isSource: true,
+    description: "checkout logs",
+    icon: null,
+    objectTags: {},
+    contentType: DatasetContentType.Log,
+    correlationTags: [],
+    fieldList: [],
+    dataSource: {
+      kind: SourceDatasetKindRead.Ingest,
+      ingest: {
+        storage: DatasetStorage.Native,
+        schemaType: SourceDatasetSchemaTypeRead.OtelLogs,
+        iceberg: null,
+        metadataDataset: null,
+      },
+      shareIn: null,
+    },
+    dataRetentionDays: null,
+    effectiveDataRetentionDays: 30,
+    accelerationType: DatasetAccelerationType.InsertOnly,
+    accelerationState: DatasetAccelerationState.Accelerated,
+    ingestStatus: SourceDatasetIngestStatus.Receiving,
+    sharedSourceDatasets: [],
+    createdBy: { id: "1" },
+    updatedBy: { id: "1" },
+    createdAt: "2026-10-01T00:00:00Z",
+    updatedAt: "2026-10-01T00:00:00Z",
+  },
+  paginate: "offset",
+  defaultLimit: DEFAULT_LIMIT,
+  maxLimit: MAX_LIMIT,
+  deps: DEFAULT_DEPS,
+  fetchPage,
   docs: {
     brief: "List source datasets",
   },
-});
+};
+
+export const list = createListRunner(spec);
+
+export const listCommand = defineListCommand(spec);
