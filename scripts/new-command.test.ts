@@ -13,7 +13,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { main, parseArgs } from "./new-command";
+import * as prettier from "prettier";
+import { main, parseArgs, plan } from "./new-command";
 
 const REPO = path.resolve(import.meta.dir, "..");
 const GENERATED = ["src/gql/generated", "src/rest/generated"];
@@ -169,6 +170,33 @@ describe("arguments", () => {
       experimental: false,
       dryRun: false,
     });
+  });
+
+  test("names that would clash as identifiers or directories are refused", () => {
+    for (const bad of ["demo-", "a--b", "a-1", "demo-1x", "a_b", "-"]) {
+      for (const argv of [
+        [bad, "widget"],
+        ["demo", bad],
+      ]) {
+        const result = parseArgs(argv);
+        expect("error" in result && result.error).toContain("must match");
+      }
+    }
+    expect(parseArgs(["a1", "b2"])).toMatchObject({ resource: "a1" });
+    expect(parseArgs(["demo-thing", "x-y-z"])).toMatchObject({
+      resource: "demo-thing",
+    });
+  });
+
+  test("index is reserved as a resource and as a command", () => {
+    for (const argv of [
+      ["zzz", "index"],
+      ["index", "widget"],
+      ["alert", "index"],
+    ]) {
+      const result = parseArgs(argv);
+      expect("error" in result && result.error).toContain("reserved");
+    }
   });
 
   test("flags and the number of names are checked", () => {
@@ -364,6 +392,118 @@ describe("--list", () => {
   });
 });
 
+describe("--list outside a command named list", () => {
+  /** Run the copy's own route gate; the copy has the scaffolded files. */
+  function gate(root: string) {
+    const result = Bun.spawnSync(
+      [process.execPath, "test", "src/commands/list-commands.test.ts"],
+      {
+        cwd: root,
+        env: { ...process.env, TMPDIR: SCRATCH },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    return {
+      code: result.exitCode,
+      text: `${result.stdout.toString()}${result.stderr.toString()}`,
+    };
+  }
+
+  test("the gate flags it until a FIXTURES entry exists", () => {
+    const root = makeCopy();
+    expect(scaffold(root, "alert", "widget", "--list").code).toBe(0);
+    const { code, text } = gate(root);
+    expect(code).not.toBe(0);
+    expect(text).toContain("alert widget has no entry in FIXTURES");
+  });
+
+  test("the gate accepts the entry the next steps ask for", () => {
+    const root = makeCopy();
+    expect(scaffold(root, "alert", "widget", "--list").code).toBe(0);
+    const file = path.join(root, "src/commands/list-commands.test.ts");
+    const source = readFileSync(file, "utf8");
+    const entry = `  "alert widget": {
+    json: '[\\n  {\\n    "id": "1",\\n    "name": "example"\\n  }\\n]\\n',
+    csv: "id,name\\n1,example\\n",
+    emptyCsv: "id,name\\n",
+  },
+`;
+    const anchor = "const FIXTURES: Record<string, Fixture> = {\n";
+    expect(source).toContain(anchor);
+    const limits = "const LIMITS: Record<\n";
+    expect(source).toContain(limits);
+    const limit =
+      '  "alert widget": { max: 1000, default: 100, fractional: false },\n';
+    const withFixture = source.replace(anchor, `${anchor}${entry}`);
+    const withLimit = withFixture.replace(
+      /(const LIMITS: Record<\n[\s\S]*?> = \{\n)/,
+      `$1${limit}`,
+    );
+    writeFileSync(file, withLimit);
+    const { code, text } = gate(root);
+    expect(text).not.toContain("has no entry in FIXTURES");
+    if (code !== 0) throw new Error(text);
+    expect(code).toBe(0);
+  });
+});
+
+describe("generated files are formatted", () => {
+  async function formatted(
+    root: string,
+    ops: { path: string; contents: string }[],
+  ) {
+    const dirty: string[] = [];
+    for (const op of ops) {
+      const file = path.join(REPO, op.path);
+      const config = (await prettier.resolveConfig(file)) ?? {};
+      if (!(await prettier.check(op.contents, { ...config, filepath: file }))) {
+        dirty.push(op.path);
+      }
+    }
+    return dirty;
+  }
+
+  test("a list command, its test, the index and the edited app.ts", async () => {
+    const root = makeCopy();
+    const result = plan(root, {
+      resource: "demo-thing",
+      command: "list",
+      list: true,
+      experimental: true,
+      dryRun: true,
+    });
+    if (!result.ok) throw new Error(result.error);
+    expect(await formatted(root, result.ops)).toEqual([]);
+  });
+
+  test("a list command with a long name in an existing resource", async () => {
+    const root = makeCopy();
+    const result = plan(root, {
+      resource: "alert",
+      command: "widget-inventory-snapshot",
+      list: true,
+      experimental: false,
+      dryRun: true,
+    });
+    if (!result.ok) throw new Error(result.error);
+    expect(await formatted(root, result.ops)).toEqual([]);
+  });
+
+  test("a plain command and its test", async () => {
+    const root = makeCopy();
+    const result = plan(root, {
+      resource: "demo",
+      command: "widget",
+      list: false,
+      experimental: true,
+      dryRun: true,
+    });
+    if (!result.ok) throw new Error(result.error);
+    expect(await formatted(root, result.ops)).toEqual([]);
+  });
+});
+
 describe("--experimental", () => {
   test("a list command is marked experimental", async () => {
     const root = makeCopy();
@@ -421,7 +561,7 @@ describe("next steps", () => {
     const root = makeCopy();
     const text = scaffold(root, "demo", "list", "--list").out.join("\n");
     expect(text).toContain("Next steps:");
-    expect(text).toContain('"demo list" entry to FIXTURES');
+    expect(text).toContain('"demo list" entry to FIXTURES, and one to LIMITS');
     expect(text).toContain("README row for `observe demo list`");
     expect(text).toContain("tree in AGENTS.md");
   });
@@ -444,6 +584,38 @@ describe("refusals leave the tree byte-identical", () => {
     expect(out.err[0]).toMatch(reason);
     expect(snapshot(root)).toEqual(before);
   }
+
+  test("a command named index is refused for a new resource", () => {
+    refuses(makeCopy(), ["zzz", "index"], /"index" is reserved/);
+  });
+
+  test("a command named index is refused in an existing resource", () => {
+    refuses(makeCopy(), ["alert", "index"], /"index" is reserved/);
+  });
+
+  test("a resource named index is refused", () => {
+    refuses(makeCopy(), ["index", "widget"], /"index" is reserved/);
+  });
+
+  test("a trailing or doubled dash is refused", () => {
+    refuses(makeCopy(), ["demo-", "widget"], /must match/);
+    refuses(makeCopy(), ["demo", "a--b"], /must match/);
+  });
+
+  test("a plan with two writes to one path is refused, whatever the names", () => {
+    const root = makeCopy();
+    const before = snapshot(root);
+    const result = plan(root, {
+      resource: "zzz",
+      command: "index",
+      list: false,
+      experimental: false,
+      dryRun: false,
+    });
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.error).toMatch(/src\/commands\/zzz\/index\.ts/);
+    expect(snapshot(root)).toEqual(before);
+  });
 
   test("the target file exists", () => {
     refuses(makeCopy(), ["alert", "list"], /alert\/list\.ts already exists/);

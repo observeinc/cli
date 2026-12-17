@@ -38,14 +38,15 @@ interface Target {
   getAllEntries?: () => readonly Entry[];
 }
 
-function listRoutes(): Map<string, Target> {
+/** Every command in the route tree, by its space-separated path. */
+function allRoutes(): Map<string, Target> {
   const found = new Map<string, Target>();
   const walk = (map: Target, prefix: string[]) => {
     for (const entry of map.getAllEntries?.() ?? []) {
       const path = [...prefix, entry.name.original];
       if (typeof entry.target.getAllEntries === "function") {
         walk(entry.target, path);
-      } else if (entry.name.original === "list") {
+      } else {
         found.set(path.join(" "), entry.target);
       }
     }
@@ -54,9 +55,19 @@ function listRoutes(): Map<string, Target> {
   return found;
 }
 
-const LIST_ROUTES = listRoutes();
+const ALL_ROUTES = allRoutes();
 
-const KIT_ROUTES = [...LIST_ROUTES].filter(([, target]) =>
+/** The routes whose last word is `list`: each is on the kit or exempt. */
+const LIST_ROUTES = new Map(
+  [...ALL_ROUTES].filter(([route]) => route.split(" ").at(-1) === "list"),
+);
+
+/**
+ * Every list-kit command, wherever it sits: a kit command that is not named
+ * `list` (for example one scaffolded with `new-command <resource> <name> --list`)
+ * gets the same shared checks and needs a FIXTURES entry too.
+ */
+const KIT_ROUTES = [...ALL_ROUTES].filter(([, target]) =>
   isListKitCommand(target),
 );
 
@@ -668,7 +679,7 @@ describe("list route enumeration", () => {
       // Print what the route produces now, to paste into FIXTURES once checked.
       const lines: string[] = [];
       for (const route of missing) {
-        const command = LIST_ROUTES.get(route);
+        const command = ALL_ROUTES.get(route);
         const spec = getListSpec(command);
         if (!command || !spec) continue;
         const page = { rows: [spec.exampleRow as unknown], total: 1 };
@@ -1056,7 +1067,7 @@ describe("list flag parsing", () => {
 
   describe("apm lists", () => {
     for (const route of APM_ROUTES) {
-      const command = LIST_ROUTES.get(route)!;
+      const command = ALL_ROUTES.get(route)!;
 
       async function accept(argv: string[]) {
         const seen: { limit?: number }[] = [];
@@ -1114,7 +1125,7 @@ describe("list flag parsing", () => {
   describe("routes that fetch everything", () => {
     for (const route of NO_LIMIT_ROUTES) {
       test(`${route}: has no --limit, -l or --offset`, () => {
-        const command = LIST_ROUTES.get(route)!;
+        const command = ALL_ROUTES.get(route)!;
         const flags = flagsOf(command);
         expect(flags).not.toHaveProperty("limit");
         expect(flags).not.toHaveProperty("offset");

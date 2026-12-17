@@ -36,7 +36,13 @@ export type Plan =
   | { ok: true; ops: FileOp[]; steps: string[] }
   | { ok: false; error: string };
 
-const NAME = /^[a-z][a-z0-9-]*$/;
+// Lowercase words, each starting with a letter, joined by single dashes. Every
+// word becomes a part of an identifier and of a directory or file name, so a
+// trailing or doubled dash, or a word that starts with a digit, would make two
+// different names clash.
+const NAME = /^[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*$/;
+// `index` is the resource's route file, so it is not a name for either.
+const RESERVED = new Set(["index"]);
 const APP_CLI_LINE = "    cli: cliRoutes,";
 const ROUTE_ENTRY =
   /^\s*(?:"([a-z0-9-]+)"|([A-Za-z_$][\w$]*)): [A-Za-z_$][\w$]*,$/;
@@ -69,6 +75,9 @@ export function parseArgs(argv: string[]): NewCommandArgs | { error: string } {
       return {
         error: `${label} name "${value}" must match ${NAME.source}`,
       };
+    }
+    if (RESERVED.has(value)) {
+      return { error: `${label} name "${value}" is reserved` };
     }
   }
   return {
@@ -121,7 +130,7 @@ import {
   type ListPage,
 } from "../../lib/list-command";
 
-interface ${Name}Row {
+interface Row {
   id: string;
   name: string;
 }
@@ -130,11 +139,11 @@ type SortField = "id" | "name";
 
 const SORT_FIELDS: SortField[] = ["id", "name"];
 
-interface List${Name}Flags extends ListKitFlags {
+interface Flags extends ListKitFlags {
   sort?: SortField;
 }
 
-const COLUMNS: ColumnSpec<${Name}Row>[] = [
+const COLUMNS: ColumnSpec<Row>[] = [
   { key: "id", header: "ID", value: (row) => row.id },
   { key: "name", header: "NAME", value: (row) => row.name },
 ];
@@ -145,12 +154,14 @@ const DEFAULT_DEPS = {
   list${Name}: (
     _config: Config,
     _query: { limit: number; offset: number; sort?: string[] },
-  ): Promise<${Name}Row[]> => {
+  ): Promise<Row[]> => {
     throw new Error("not implemented");
   },
 };
 
-export type List${Name}Deps = Partial<typeof DEFAULT_DEPS>;
+type Deps = typeof DEFAULT_DEPS;
+
+export type List${Name}Deps = Partial<Deps>;
 
 async function fetchPage(
   query: {
@@ -159,9 +170,9 @@ async function fetchPage(
     sort?: string[];
     announce: () => void;
   },
-  _flags: List${Name}Flags,
-  deps: typeof DEFAULT_DEPS,
-): Promise<ListPage<${Name}Row>> {
+  _flags: Flags,
+  deps: Deps,
+): Promise<ListPage<Row>> {
   const config = deps.loadConfig();
   query.announce();
   const rows = await deps.list${Name}(config, {
@@ -172,11 +183,7 @@ async function fetchPage(
   return { rows };
 }
 
-const spec: ListCommandSpec<
-  ${Name}Row,
-  List${Name}Flags,
-  typeof DEFAULT_DEPS
-> = {
+const spec: ListCommandSpec<Row, Flags, Deps> = {
   noun: "${resource}",
   docs: { brief: "List ${resource}s" },${experimental ? "\n  experimental: true," : ""}
   columns: COLUMNS,
@@ -516,11 +523,19 @@ export function plan(root: string, args: NewCommandArgs): Plan {
     },
   );
 
+  const seen = new Set<string>();
+  for (const op of ops) {
+    if (seen.has(op.path)) {
+      return { ok: false, error: `the plan writes ${op.path} twice` };
+    }
+    seen.add(op.path);
+  }
+
   const route = `observe ${args.resource} ${args.command}`;
   const steps = [
     ...(args.list
       ? [
-          `Add a "${args.resource} ${args.command}" entry to FIXTURES in src/commands/list-commands.test.ts. Run \`bun test src/commands/list-commands.test.ts\`: the shared checks print the expected strings.`,
+          `Add a "${args.resource} ${args.command}" entry to FIXTURES, and one to LIMITS ({ max: 1000, default: 100, fractional: false } for this command), in src/commands/list-commands.test.ts. Run \`bun test src/commands/list-commands.test.ts\`: the shared checks print the expected FIXTURES strings.`,
         ]
       : []),
     `Add a README row for \`${route}\`, in the same order as the routes in src/app.ts.`,
