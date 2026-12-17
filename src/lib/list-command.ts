@@ -7,13 +7,14 @@
  * - the format flags (`--format table|json|csv`, `--json`) and `--limit` /
  *   `--offset`;
  * - exact machine-readable stdout: JSON is `JSON.stringify(rows, null, 2)` plus
- *   one LF, CSV ends in exactly one LF and an empty result still prints the
- *   header row, and status chatter is muted so stdout carries data only;
+ *   one LF; CSV is the rows' own keys (the first row decides the header) and
+ *   ends in exactly one LF, with the declared columns supplying the header of
+ *   an empty result; status chatter is muted so stdout carries data only;
  * - the pagination hints (next page, past the end), which go to the
  *   info/status channel for tables and to stderr for json and csv;
  * - the declared sort tiebreaker.
  */
-import type { Command } from "@stricli/core";
+import type { Aliases, Command, FlagParametersForType } from "@stricli/core";
 import chalk from "chalk";
 import type { LocalContext } from "../context";
 import { renderAsCSV } from "./formatters/csv";
@@ -33,21 +34,34 @@ export type ListFormat = "table" | "json" | "csv";
 export interface ListKitFlags {
   format?: ListFormat;
   json?: boolean;
-  limit: number;
+  /**
+   * Only absent when the command's pagination depends on its flags: the flag
+   * then has no default, so an omitted `--limit` stays distinguishable from an
+   * explicit one, and the query gets `defaultLimit`.
+   */
+  limit?: number;
   offset?: number;
 }
+
+/** The flags a command's own `Flags` and the kit's flags make together. */
+type AllFlags<Flags> = Flags & ListKitFlags;
 
 /**
  * One column of a list command's output. Every format is on by default, so
  * `in` only needs to switch a format off (for example a display-only table
- * column, or a raw field that only json and csv carry).
+ * column).
+ *
+ * Json and csv print the rows as the API returned them, so the columns do not
+ * decide which fields appear there. They decide the table, and the header of an
+ * empty csv result. `in.json` / `in.csv` set to false also drop the property
+ * with that `key` from that format.
  */
 export interface ColumnSpec<Row> {
-  /** Field name in json and csv output. */
+  /** Field name in json and csv output; also picks the column with `tableKeys`. */
   key: string;
   /** Column title in table output. */
   header: string;
-  /** Raw (lossless) value, used for csv. */
+  /** The row's value for this column; the table shows it unless `table.value` overrides it. */
   value: (row: Row) => unknown;
   in?: { table?: boolean; csv?: boolean; json?: boolean };
   /** Table-only presentation, layered over `value` and `header`. */
@@ -62,7 +76,10 @@ type Paginate = "offset" | "none";
 
 export interface ListPage<Row> {
   rows: Row[];
-  /** Total number of matching rows; omit when the server cannot say. */
+  /**
+   * Total number of matching rows; omit when the server cannot say. A negative
+   * number counts as unknown for hints, but the table still prints it.
+   */
   total?: number;
   /**
    * Offset of the next page. A number says there is one, `null` says there is
@@ -70,6 +87,12 @@ export interface ListPage<Row> {
    * size.
    */
   nextOffset?: number | null;
+  /**
+   * Compatibility override for table output only: the offset a command's
+   * existing table hint pointed at (`null` for none). Json and csv ignore it
+   * and use `nextOffset`.
+   */
+  tableNextOffset?: number | null;
   /** Problems with individual items; printed to stderr, exit code unchanged. */
   diagnostics?: string[];
   /** The listing stopped early. Rows are still printed, then this is reported and the exit code is 1. */
@@ -78,26 +101,31 @@ export interface ListPage<Row> {
 
 export interface ListCommandSpec<
   Row,
-  Flags extends ListKitFlags,
+  Flags = object,
   Deps extends object = object,
 > {
-  /** Singular noun, for messages (`dataset` gives "No datasets found."). */
-  noun: string;
+  /** Singular noun for messages (`dataset` gives "No datasets found."); defaults to `result`. */
+  noun?: string;
   docs: { brief: string; fullDescription?: string };
   experimental?: boolean;
   columns: ColumnSpec<Row>[];
   /** Keys of the columns to show in the table; defaults to every table column. */
-  tableKeys?: (flags: Flags) => readonly string[] | undefined;
+  tableKeys?: (flags: AllFlags<Flags>) => readonly string[] | undefined;
   /** The command's own flags. The kit adds format, json, limit and offset. */
-  flags?: Readonly<Record<string, unknown>>;
-  aliases?: Readonly<Record<string, string>>;
+  flags?: FlagParametersForType<Omit<Flags, keyof ListKitFlags>>;
+  aliases?: Aliases<keyof Omit<Flags, keyof ListKitFlags> & string>;
   /** Rejects an invalid flag combination before anything is fetched. */
-  validate?: (flags: Flags) => void;
+  validate?: (flags: AllFlags<Flags>) => void;
   /** A representative row, for tests and docs. */
   exampleRow: Row;
-  paginate: Paginate | ((flags: Flags) => Paginate);
+  paginate: Paginate | ((flags: AllFlags<Flags>) => Paginate);
   defaultLimit: number;
   maxLimit?: number;
+  /**
+   * `--limit` is a whole number unless this is set. Set it only to keep
+   * accepting values a command already accepted.
+   */
+  allowFractionalLimit?: boolean;
   limitBrief?: string;
   /**
    * `keys` are the row fields a user can sort by. `uniqueKey` documents a field
@@ -109,8 +137,19 @@ export interface ListCommandSpec<
   /** Backends, injectable so tests can stub them. */
   deps?: Deps;
   fetchPage: (
-    query: { limit: number; offset: number; sort?: string[] },
-    flags: Flags,
+    query: {
+      limit: number;
+      offset: number;
+      sort?: string[];
+      /**
+       * Prints the "Fetching ..." status line. Call it once local setup that
+       * can fail (such as loading the config) is done and the request is about
+       * to go out. The kit prints it after `fetchPage` returns if the command
+       * never did.
+       */
+      announce: () => void;
+    },
+    flags: AllFlags<Flags>,
     ctx: Deps,
   ) => Promise<ListPage<Row>>;
 }
@@ -128,22 +167,6 @@ export function getListSpec(command: unknown): AnyListSpec | undefined {
   return typeof command === "object" && command !== null
     ? specs.get(command)
     : undefined;
-}
-
-/**
- * Columns for fields a command only carries in json and csv output. `keys`
- * must name real row fields; `satisfies readonly (keyof Row)[]` on the key
- * list makes the compiler reject a misspelled one.
- */
-export function rawColumns<Row>(
-  keys: readonly (keyof Row & string)[],
-): ColumnSpec<Row>[] {
-  return keys.map((key) => ({
-    key,
-    header: key.toUpperCase(),
-    value: (row: Row) => row[key],
-    in: { table: false },
-  }));
 }
 
 function enabled<Row>(
@@ -164,40 +187,59 @@ function toTableColumn<Row>(column: ColumnSpec<Row>): ColumnDef<Row> {
   };
 }
 
-/** Header line for an empty csv result, escaped the way `renderAsCSV` does. */
-function csvHeader(keys: string[]): string {
-  const blank = Object.fromEntries(keys.map((key) => [key, ""]));
-  return renderAsCSV([blank]).split("\n")[0] ?? "";
+/** The rows as returned, minus properties whose column switches `format` off. */
+function visibleRows<Row>(
+  rows: Row[],
+  columns: ColumnSpec<Row>[],
+  format: "csv" | "json",
+): unknown[] {
+  const hidden = columns.filter((c) => c.in?.[format] === false);
+  if (hidden.length === 0) return rows;
+  const keys = new Set(hidden.map((c) => c.key));
+  return rows.map((row) =>
+    Object.fromEntries(
+      Object.entries(row as Record<string, unknown>).filter(
+        ([key]) => !keys.has(key),
+      ),
+    ),
+  );
 }
 
+/**
+ * Header line (no trailing LF) for an empty csv result. `renderAsCSV` supplies
+ * the escaping: it prints the header, then a row of empty cells, so the
+ * header is everything before that row.
+ */
+function csvHeader(keys: string[]): string {
+  const unique = [...new Set(keys)];
+  if (unique.length === 0) return "";
+  const blank = Object.fromEntries(unique.map((key) => [key, ""]));
+  // After the header come "\n", `unique.length - 1` commas and "\n".
+  return renderAsCSV([blank]).slice(0, -(unique.length + 1));
+}
+
+/** Csv with no trailing LF: `writer.write` adds the one the output ends in. */
 function renderCsv<Row>(rows: Row[], columns: ColumnSpec<Row>[]): string {
-  const csvColumns = enabled(columns, "csv");
-  if (rows.length === 0) return csvHeader(csvColumns.map((c) => c.key));
-  const records = rows.map((row) =>
-    Object.fromEntries(csvColumns.map((c) => [c.key, c.value(row)])),
-  );
-  // `renderAsCSV` ends in a newline and `writer.write` adds another.
-  return renderAsCSV(records).replace(/\n$/, "");
+  if (rows.length === 0) {
+    return csvHeader(enabled(columns, "csv").map((c) => c.key));
+  }
+  // Rows are rendered as returned, so the first row's keys are the header.
+  return renderAsCSV(visibleRows(rows, columns, "csv")).replace(/\n$/, "");
 }
 
 function renderJson<Row>(rows: Row[], columns: ColumnSpec<Row>[]): string {
-  const hidden = columns.filter((c) => c.in?.json === false).map((c) => c.key);
-  const visible =
-    hidden.length === 0
-      ? rows
-      : rows.map((row) =>
-          Object.fromEntries(
-            Object.entries(row as Record<string, unknown>).filter(
-              ([key]) => !hidden.includes(key),
-            ),
-          ),
-        );
-  return JSON.stringify(visible, null, 2);
+  return JSON.stringify(visibleRows(rows, columns, "json"), null, 2);
 }
 
-/** The user's `--sort` keys with the declared unique key as the last one. */
-function resolveSort(spec: AnyListSpec, flags: unknown): string[] | undefined {
-  if (!spec.sort) return undefined;
+/**
+ * The user's `--sort` keys with the declared unique key last, once, keeping
+ * the form (for example a descending `-` prefix) the user gave it.
+ */
+function resolveSort(
+  sort: { uniqueKey: string } | undefined,
+  flags: unknown,
+): string[] | undefined {
+  if (!sort) return undefined;
   const raw = (flags as { sort?: unknown }).sort;
   if (typeof raw !== "string") return undefined;
   const keys = raw
@@ -205,24 +247,30 @@ function resolveSort(spec: AnyListSpec, flags: unknown): string[] | undefined {
     .map((key) => key.trim())
     .filter((key) => key !== "");
   if (keys.length === 0) return undefined;
-  const unique: string = spec.sort.uniqueKey;
-  return keys.some((key) => key.replace(/^-/, "") === unique)
-    ? keys
-    : [...keys, unique];
+  const unique = sort.uniqueKey;
+  const isUnique = (key: string) => key.replace(/^-/, "") === unique;
+  return [
+    ...keys.filter((key) => !isUnique(key)),
+    keys.find(isUnique) ?? unique,
+  ];
 }
 
 function nextPageOffset({
   offset,
   limit,
   page,
+  nextOffset,
 }: {
   offset: number;
   limit: number;
   page: ListPage<unknown>;
+  nextOffset: number | null | undefined;
 }): number | undefined {
-  const { rows, total, nextOffset } = page;
+  const { rows, total } = page;
   if (typeof nextOffset === "number") return nextOffset;
   if (nextOffset === null) return undefined;
+  // Without a server cursor the hint comes from the total, or from a full
+  // page. Either way it moves past the rows just shown.
   if (total !== undefined && total >= 0) {
     return rows.length > 0 && offset + rows.length < total
       ? offset + rows.length
@@ -251,19 +299,20 @@ function pastTheEnd({
 /** Build the function that runs a list command, with injectable backends. */
 export function createListRunner<
   Row,
-  Flags extends ListKitFlags,
+  Flags = object,
   Deps extends object = object,
 >(spec: ListCommandSpec<Row, Flags, Deps>) {
   return async function list(
     this: LocalContext,
-    flags: Flags,
+    flags: AllFlags<Flags>,
     deps: Partial<Deps> = {},
   ): Promise<void> {
     const format: ListFormat = flags.json ? "json" : (flags.format ?? "table");
     const machine = format !== "table";
     const { process, writer: rawWriter } = this;
     const writer = muteStatusWriter(rawWriter, { muted: machine });
-    const plural = `${spec.noun}s`;
+    const noun = spec.noun ?? "result";
+    const plural = `${noun}s`;
 
     try {
       spec.validate?.(flags);
@@ -275,14 +324,21 @@ export function createListRunner<
         throw new Error("--offset is not supported by this command");
       }
       const offset = flags.offset ?? 0;
+      const limit = flags.limit ?? spec.defaultLimit;
 
-      writer.info(`Fetching ${plural}...`);
+      let announced = false;
+      const announce = () => {
+        if (announced) return;
+        announced = true;
+        writer.info(`Fetching ${plural}...`);
+      };
 
       const page = await spec.fetchPage(
-        { limit: flags.limit, offset, sort: resolveSort(spec, flags) },
+        { limit, offset, sort: resolveSort(spec.sort, flags), announce },
         flags,
         { ...spec.deps, ...deps } as Deps,
       );
+      announce();
       const { rows } = page;
 
       for (const diagnostic of page.diagnostics ?? []) {
@@ -302,10 +358,10 @@ export function createListRunner<
               enabled(spec.columns, "table").filter((c) => c.key === key),
             )
           : enabled(spec.columns, "table");
-        const known = page.total !== undefined && page.total >= 0;
-        const summary = known
-          ? `Found ${rows.length} ${spec.noun}(s) (${page.total} total):\n`
-          : `Found ${rows.length} ${spec.noun}(s):\n`;
+        const summary =
+          page.total !== undefined
+            ? `Found ${rows.length} ${noun}(s) (${page.total} total):\n`
+            : `Found ${rows.length} ${noun}(s):\n`;
         writer.write(chalk.green(summary));
         writer.write(formatTable(rows, tableColumns.map(toTableColumn)));
       }
@@ -316,22 +372,26 @@ export function createListRunner<
         return;
       }
 
-      const hints: string[] = [];
       if (paginate === "offset") {
-        const next = nextPageOffset({ offset, limit: flags.limit, page });
+        const next = nextPageOffset({
+          offset,
+          limit,
+          page,
+          nextOffset:
+            !machine && page.tableNextOffset !== undefined
+              ? page.tableNextOffset
+              : page.nextOffset,
+        });
+        let hint: string | undefined;
         if (next !== undefined) {
-          hints.push(
-            `More results may be available. Use --offset ${next} to see the next page.`,
-          );
+          hint = `More results may be available. Use --offset ${next} to see the next page.`;
         } else if (pastTheEnd({ offset, page })) {
-          hints.push(
-            `Offset ${offset} is past the end of the results (${page.total} total).`,
-          );
+          hint = `Offset ${offset} is past the end of the results (${page.total} total).`;
         }
-      }
-      for (const hint of hints) {
-        if (machine) process.stderr.write(`${hint}\n`);
-        else writer.info(`\n${hint}`);
+        if (hint !== undefined) {
+          if (machine) process.stderr.write(`${hint}\n`);
+          else writer.info(`\n${hint}`);
+        }
       }
     } catch (error) {
       writer.error(`Error: ${await formatApiError(error)}`);
@@ -340,10 +400,15 @@ export function createListRunner<
   };
 }
 
-function limitParser({ max }: { max?: number }) {
+function limitParser({ max, fractions }: { max?: number; fractions: boolean }) {
   return (value: string): number => {
     const num = Number(value);
-    if (!Number.isInteger(num) || num < 1 || (max !== undefined && num > max)) {
+    const valid =
+      Number.isFinite(num) &&
+      num >= 1 &&
+      (max === undefined || num <= max) &&
+      (fractions || Number.isInteger(num));
+    if (!valid) {
       throw new Error(
         max === undefined
           ? "Limit must be at least 1"
@@ -357,23 +422,33 @@ function limitParser({ max }: { max?: number }) {
 /** Define a list command from its spec. See {@link ListCommandSpec}. */
 export function defineListCommand<
   Row,
-  Flags extends ListKitFlags,
+  Flags = object,
   Deps extends object = object,
 >(spec: ListCommandSpec<Row, Flags, Deps>): Command<LocalContext> {
   const runner = createListRunner(spec);
-  const plural = `${spec.noun}s`;
+  const plural = `${spec.noun ?? "result"}s`;
   const paginated = spec.paginate !== "none";
+  // When pagination depends on the flags, a flag default would put a limit on
+  // modes that do not take one, so the default is applied at run time.
+  const flagDefault = typeof spec.paginate !== "function";
+
+  const limitBrief =
+    spec.limitBrief ??
+    `Maximum number of ${plural} to return${
+      spec.maxLimit === undefined ? "" : ` (1-${spec.maxLimit})`
+    }${flagDefault ? "" : ` (default ${spec.defaultLimit})`}`;
 
   const kitFlags = {
     limit: {
       kind: "parsed",
-      parse: limitParser({ max: spec.maxLimit }),
-      brief:
-        spec.limitBrief ??
-        `Maximum number of ${plural} to return${
-          spec.maxLimit === undefined ? "" : ` (1-${spec.maxLimit})`
-        }`,
-      default: String(spec.defaultLimit),
+      parse: limitParser({
+        max: spec.maxLimit,
+        fractions: spec.allowFractionalLimit === true,
+      }),
+      brief: limitBrief,
+      ...(flagDefault
+        ? { default: String(spec.defaultLimit) }
+        : { optional: true }),
     },
     ...(paginated
       ? {
@@ -409,6 +484,6 @@ export function defineListCommand<
     docs: spec.docs,
   } as never);
 
-  specs.set(command, spec);
+  specs.set(command, spec as unknown as AnyListSpec);
   return command;
 }

@@ -10,13 +10,13 @@ import { loadConfig } from "../../lib/config";
 import {
   createListRunner,
   defineListCommand,
-  rawColumns,
   type ColumnSpec,
   type ListCommandSpec,
   type ListKitFlags,
   type ListPage,
 } from "../../lib/list-command";
 import { DEFAULT_LIMIT, MAX_LIMIT, MIN_LIMIT } from "./shared";
+import { paginationHint } from "../apm/apm-utils";
 
 interface ListSharesFlags extends ListKitFlags {
   state?: ExternalSharesShareStateEnum;
@@ -26,6 +26,10 @@ interface ListSharesFlags extends ListKitFlags {
 
 type Share = ExternalSharesShareListItem;
 
+/**
+ * Json and csv print the shares as returned; the columns are the table, and
+ * the header of an empty csv.
+ */
 const COLUMNS: ColumnSpec<Share>[] = [
   {
     key: "id",
@@ -41,15 +45,16 @@ const COLUMNS: ColumnSpec<Share>[] = [
     value: (row) => row.providerAccount,
     table: { format: (value: string) => chalk.dim(value) },
   },
-  // Json and csv carry the whole `status` object; the table splits it.
+  // The table splits the `status` object into two columns. Json and csv print
+  // `status` as returned, so these keys name views, not fields.
   {
-    key: "state",
+    key: "status.state",
     header: "STATE",
     value: (row) => row.status.state,
     in: { csv: false, json: false },
   },
   {
-    key: "health",
+    key: "status.health",
     header: "HEALTH",
     value: (row) => row.status.health,
     in: { csv: false, json: false },
@@ -60,14 +65,6 @@ const COLUMNS: ColumnSpec<Share>[] = [
     value: (row) => row.tableCount,
     table: { value: (row) => String(row.tableCount) },
   },
-  ...rawColumns<Share>([
-    "providerType",
-    "status",
-    "createdBy",
-    "createdAt",
-    "updatedBy",
-    "updatedAt",
-  ]),
 ];
 
 const DEFAULT_DEPS = { loadConfig, listShares };
@@ -75,11 +72,12 @@ const DEFAULT_DEPS = { loadConfig, listShares };
 export type ListSharesDeps = Partial<typeof DEFAULT_DEPS>;
 
 async function fetchPage(
-  query: { limit: number; offset: number },
+  query: { limit: number; offset: number; announce: () => void },
   flags: ListSharesFlags,
   deps: typeof DEFAULT_DEPS,
 ): Promise<ListPage<Share>> {
   const config = deps.loadConfig();
+  query.announce();
   const response = await deps.listShares({
     config,
     status: flags.state,
@@ -88,9 +86,21 @@ async function fetchPage(
     limit: query.limit,
     offset: query.offset,
   });
+  const rows = response.shares;
+  const totalCount = response.meta.totalCount;
   return {
-    rows: response.shares,
-    total: response.meta.totalCount >= 0 ? response.meta.totalCount : undefined,
+    rows,
+    // Shown as returned, including -1, as the table always has.
+    total: totalCount,
+    // The table hint has always needed a full page, then either an unknown
+    // total or rows left. Json and csv use the kit's rule, which also points
+    // at the rest of a short page.
+    tableNextOffset: paginationHint(
+      { limit: query.limit, offset: query.offset, totalCount },
+      rows.length,
+    )
+      ? query.offset + query.limit
+      : null,
   };
 }
 

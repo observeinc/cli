@@ -1,3 +1,4 @@
+import { buildApplication, run as runApp } from "@stricli/core";
 import { describe, expect, mock, test } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../test-helpers";
 import {
@@ -5,7 +6,6 @@ import {
   defineListCommand,
   getListSpec,
   isListKitCommand,
-  rawColumns,
   type ListCommandSpec,
   type ListKitFlags,
   type ListPage,
@@ -37,8 +37,12 @@ function makeSpec(
   overrides: Partial<ListCommandSpec<Item, Flags>> = {},
 ) {
   const fetchPage = mock(
-    (q: { limit: number; offset: number; sort?: string[] }) =>
-      Promise.resolve(typeof page === "function" ? page(q) : page),
+    (q: {
+      limit: number;
+      offset: number;
+      sort?: string[];
+      announce: () => void;
+    }) => Promise.resolve(typeof page === "function" ? page(q) : page),
   );
   const spec: ListCommandSpec<Item, Flags> = {
     noun: "item",
@@ -302,11 +306,12 @@ describe("fetchPage", () => {
   test("gets the limit, the offset and the flags", async () => {
     const { spec, fetchPage } = makeSpec({ rows: [], total: 0 });
     await run(spec, { limit: 7, offset: 3 });
-    expect(fetchPage.mock.calls[0]![0]).toEqual({
+    expect(fetchPage.mock.calls[0]![0]).toMatchObject({
       limit: 7,
       offset: 3,
       sort: undefined,
     });
+    expect(typeof fetchPage.mock.calls[0]![0].announce).toBe("function");
   });
 
   test("offset defaults to 0", async () => {
@@ -407,8 +412,18 @@ describe("sort tiebreaker", () => {
 
   test("keeps a descending prefix and does not repeat the unique key", async () => {
     const { spec, fetchPage } = makeSpec({ rows: [] }, { sort });
-    await run(spec, { sort: "-name,id" });
-    expect(fetchPage.mock.calls[0]![0].sort).toEqual(["-name", "id"]);
+    await run(spec, { sort: "-name,-id" });
+    expect(fetchPage.mock.calls[0]![0].sort).toEqual(["-name", "-id"]);
+  });
+
+  test("moves a unique key the user gave earlier to the end", async () => {
+    const { spec, fetchPage } = makeSpec({ rows: [] }, { sort });
+    await run(spec, { sort: "id,name" });
+    expect(fetchPage.mock.calls[0]![0].sort).toEqual(["name", "id"]);
+    await run(spec, { sort: "-id,name" });
+    expect(fetchPage.mock.calls[1]![0].sort).toEqual(["name", "-id"]);
+    await run(spec, { sort: "id,name,id" });
+    expect(fetchPage.mock.calls[2]![0].sort).toEqual(["name", "id"]);
   });
 
   test("passes no sort when the user gave none, or the command declares none", async () => {
@@ -426,7 +441,7 @@ describe("defineListCommand", () => {
     const { spec } = makeSpec({ rows: [] });
     const command = defineListCommand(spec);
     expect(isListKitCommand(command)).toBe(true);
-    expect(getListSpec(command)).toBe(spec);
+    expect(getListSpec(command) as unknown).toBe(spec);
     expect(isListKitCommand({})).toBe(false);
     expect(getListSpec(undefined)).toBeUndefined();
   });
@@ -442,6 +457,12 @@ describe("defineListCommand", () => {
             brief: "Sort",
             optional: true,
           },
+          fields: {
+            kind: "parsed",
+            parse: (value: string) => value.split(","),
+            brief: "Fields",
+            optional: true,
+          },
         },
       },
     );
@@ -450,6 +471,7 @@ describe("defineListCommand", () => {
       aliases: Record<string, string>;
     };
     expect(Object.keys(params.flags).sort()).toEqual([
+      "fields",
       "format",
       "json",
       "limit",
@@ -490,13 +512,221 @@ describe("defineListCommand", () => {
   });
 });
 
-describe("rawColumns", () => {
-  test("builds json and csv only columns", () => {
-    const columns = rawColumns<Item>(["id", "tags"]);
-    expect(columns.map((c) => [c.key, c.header, c.in])).toEqual([
-      ["id", "ID", { table: false }],
-      ["tags", "TAGS", { table: false }],
+describe("csv follows the rows' own keys", () => {
+  const csv = (rows: unknown[], overrides = {}) => {
+    const { spec } = makeSpec(
+      { rows: rows as Item[], total: rows.length },
+      overrides,
+    );
+    return run(spec, { format: "csv" });
+  };
+
+  test("keeps keys the columns do not declare, in the row's order", async () => {
+    const out = await csv([{ id: "1", extra: "e", name: "n" }]);
+    expect(out.stdout).toBe("id,extra,name\n1,e,n\n");
+  });
+
+  test("leaves out declared columns the row does not have", async () => {
+    const out = await csv([{ id: "1" }]);
+    expect(out.stdout).toBe("id\n1\n");
+  });
+
+  test("the first row decides the header", async () => {
+    const out = await csv([{ id: "1" }, { id: "2", name: "late" }]);
+    expect(out.stdout).toBe("id\n1\n2\n");
+  });
+
+  test("drops the key of a column with csv switched off", async () => {
+    const out = await csv([{ id: "1", name: "n" }], {
+      columns: [
+        { key: "id", header: "ID", value: (r: Item) => r.id },
+        {
+          key: "name",
+          header: "NAME",
+          value: (r: Item) => r.name,
+          in: { csv: false },
+        },
+      ],
+    });
+    expect(out.stdout).toBe("id\n1\n");
+  });
+
+  test("keeps the whole header when a declared key contains a newline", async () => {
+    const { spec } = makeSpec(
+      { rows: [], total: 0 },
+      {
+        columns: [
+          { key: "a\nb", header: "AB", value: (r: Item) => r.id },
+          { key: "c", header: "C", value: (r: Item) => r.id },
+        ],
+      },
+    );
+    expect((await run(spec, { format: "csv" })).stdout).toBe('"a\nb",c\n');
+  });
+
+  test("a single declared column still gives header and one LF", async () => {
+    const { spec } = makeSpec(
+      { rows: [], total: 0 },
+      { columns: [{ key: "id", header: "ID", value: (r: Item) => r.id }] },
+    );
+    expect((await run(spec, { format: "csv" })).stdout).toBe("id\n");
+  });
+});
+
+describe("--limit at the Stricli boundary", () => {
+  async function parse(
+    args: string[],
+    overrides: Partial<ListCommandSpec<Item, Flags>> = {},
+  ) {
+    const { spec, fetchPage } = makeSpec({ rows: [], total: 0 }, overrides);
+    const ctx = createMockContext();
+    const app = buildApplication(defineListCommand(spec), { name: "t" });
+    await runApp(app, args, ctx.context);
+    return {
+      limits: fetchPage.mock.calls.map((call) => call[0].limit),
+      stderr: ctx.stderr.join(""),
+      exitCode: ctx.getExitCode(),
+    };
+  }
+
+  test("rejects a fraction by default, as well as the bounds", async () => {
+    for (const bad of ["1.5", "0", "11", "abc", ""]) {
+      const out = await parse(["--limit", bad]);
+      expect(out.limits).toEqual([]);
+      expect(out.exitCode).not.toBe(0);
+      expect(out.stderr).toContain("Limit must be between 1 and 10");
+    }
+  });
+
+  test("allowFractionalLimit keeps a range-only check", async () => {
+    const overrides = { allowFractionalLimit: true };
+    expect((await parse(["--limit", "1.5"], overrides)).limits).toEqual([1.5]);
+    expect((await parse(["--limit", "10"], overrides)).limits).toEqual([10]);
+    for (const bad of ["0", "0.5", "10.5", "abc", ""]) {
+      const out = await parse(["--limit", bad], overrides);
+      expect(out.limits).toEqual([]);
+      expect(out.stderr).toContain("Limit must be between 1 and 10");
+    }
+  });
+
+  test("the default applies when --limit is omitted", async () => {
+    expect((await parse([])).limits).toEqual([2]);
+    expect((await parse(["-l", "5"])).limits).toEqual([5]);
+  });
+});
+
+describe("a spec with only the documented fields", () => {
+  // Two type parameters, no `noun`, flags that do not mention the kit's own.
+  interface Own {
+    userDefined?: boolean;
+  }
+  const spec: ListCommandSpec<Item, Own> = {
+    docs: { brief: "List things" },
+    columns: [{ key: "id", header: "ID", value: (r) => r.id }],
+    flags: {
+      userDefined: { kind: "boolean", brief: "Remote only", optional: true },
+    },
+    exampleRow: ITEMS[0]!,
+    paginate: (flags) => (flags.userDefined ? "offset" : "none"),
+    defaultLimit: 25,
+    fetchPage: () => Promise.resolve({ rows: ITEMS, total: 2 }),
+  };
+
+  test("compiles and defines a command", () => {
+    expect(isListKitCommand(defineListCommand(spec))).toBe(true);
+  });
+
+  test("an omitted --limit has no flag default, so it stays distinguishable", async () => {
+    const seen: { limit: number; flagLimit: number | undefined }[] = [];
+    const probe: ListCommandSpec<Item, Own> = {
+      ...spec,
+      fetchPage: (query, flags) => {
+        seen.push({ limit: query.limit, flagLimit: flags.limit });
+        return Promise.resolve({ rows: [], total: 0 });
+      },
+    };
+    const params = defineListCommand(probe).parameters as unknown as {
+      flags: { limit: { default?: string } };
+    };
+    expect(params.flags.limit.default).toBeUndefined();
+
+    const app = buildApplication(defineListCommand(probe), { name: "t" });
+    await runApp(app, [], createMockContext().context);
+    await runApp(
+      app,
+      ["--limit", "7", "--userDefined"],
+      createMockContext().context,
+    );
+    expect(seen).toEqual([
+      { limit: 25, flagLimit: undefined },
+      { limit: 7, flagLimit: 7 },
     ]);
-    expect(columns[1]!.value(ITEMS[0]!)).toEqual(["x"]);
+  });
+
+  test("a mode that does not paginate gets no hint and rejects --offset", async () => {
+    const ctx = createMockContext();
+    await createListRunner(spec).call(ctx.context, { limit: 1 });
+    expect(ctx.stdout.join("")).not.toContain("More results");
+    const bad = createMockContext();
+    await createListRunner(spec).call(bad.context, { offset: 1 });
+    expect(bad.getExitCode()).toBe(1);
+  });
+});
+
+describe("status line", () => {
+  test("is not printed when setup fails before the request", async () => {
+    const { spec } = makeSpec({ rows: [] });
+    spec.fetchPage = () => Promise.reject(new Error("no config"));
+    const out = await run(spec);
+    expect(out.stdout).toBe("");
+    expect(out.stderr).toBe("✗ Error: no config\n");
+  });
+
+  test("comes before the request when the command announces it", async () => {
+    const order: string[] = [];
+    const { spec } = makeSpec({ rows: [] });
+    const ctx = createMockContext();
+    spec.fetchPage = (query) => {
+      order.push(`before:${ctx.stdout.join("")}`);
+      query.announce();
+      query.announce();
+      order.push(`after:${ctx.stdout.join("")}`);
+      return Promise.resolve({ rows: [], total: 0 });
+    };
+    await createListRunner(spec).call(ctx.context, { limit: 2 });
+    expect(order[0]).toBe("before:");
+    expect(order[1]).toBe("after:Fetching items...\n");
+    expect(ctx.stdout.join("").match(/Fetching/g)).toHaveLength(1);
+  });
+
+  test("is still printed once when the command never announces it", async () => {
+    const { spec } = makeSpec({ rows: [], total: 0 });
+    expect((await run(spec)).stdout.match(/Fetching items/g)).toHaveLength(1);
+  });
+});
+
+describe("table hint compatibility", () => {
+  test("tableNextOffset replaces the inferred hint in the table only", async () => {
+    const page = { rows: ITEMS, total: 9, tableNextOffset: null };
+    const { spec } = makeSpec(page);
+    expect((await run(spec)).stdout).not.toContain("More results");
+    expect((await run(spec, { json: true })).stderr).toContain(`${MORE} 2 `);
+    const forced = makeSpec({ rows: [ITEMS[0]!], tableNextOffset: 5 }).spec;
+    expect((await run(forced)).stdout).toContain(`${MORE} 5 `);
+    expect((await run(forced, { json: true })).stderr).toBe("");
+  });
+
+  test("a total the command passes on is shown as is, even when it is -1", async () => {
+    const { spec } = makeSpec({ rows: ITEMS, total: -1 });
+    const out = await run(spec);
+    expect(out.stdout).toContain("Found 2 item(s) (-1 total):");
+    // -1 is still an unknown total for hints: a full page hints.
+    expect(out.stdout).toContain(`${MORE} 2 `);
+  });
+
+  test("an inferred hint always advances the offset", async () => {
+    const { spec } = makeSpec({ rows: [ITEMS[0]!], total: 9 });
+    const out = await run(spec, { offset: 2, limit: 10, json: true });
+    expect(out.stderr).toBe(`${MORE} 3 to see the next page.\n`);
   });
 });

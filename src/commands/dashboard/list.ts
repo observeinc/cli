@@ -10,7 +10,6 @@ import { loadConfig } from "../../lib/config";
 import {
   createListRunner,
   defineListCommand,
-  rawColumns,
   type ColumnSpec,
   type ListCommandSpec,
   type ListKitFlags,
@@ -60,8 +59,11 @@ type FieldName = (typeof AVAILABLE_FIELDS)[number];
 
 const DEFAULT_FIELDS: FieldName[] = ["id", "name", "visibility", "updatedAt"];
 
-/** The columns `--fields` can pick for the table. */
-const TABLE_COLUMNS: ColumnSpec<DashboardResource>[] = [
+/**
+ * The columns `--fields` can pick for the table. Json and csv print the
+ * dashboards as returned; these columns also give the header of an empty csv.
+ */
+const COLUMNS: ColumnSpec<DashboardResource>[] = [
   {
     key: "id",
     header: "ID",
@@ -90,29 +92,17 @@ const TABLE_COLUMNS: ColumnSpec<DashboardResource>[] = [
   { key: "updatedAt", header: "UPDATED", value: (row) => row.updatedAt },
 ];
 
-// The rest of the resource, which json and csv carry but the table does not.
-const RAW_KEYS = [
-  "schemaVersion",
-  "createdBy",
-  "updatedBy",
-  "managedBy",
-  "objectTags",
-  "opalVersion",
-  "definition",
-] as const satisfies readonly (keyof DashboardResource)[];
-
-const COLUMNS = [...TABLE_COLUMNS, ...rawColumns<DashboardResource>(RAW_KEYS)];
-
 const DEFAULT_DEPS = { loadConfig, listDashboards };
 
 export type ListDashboardsDeps = Partial<typeof DEFAULT_DEPS>;
 
 async function fetchPage(
-  query: { limit: number; offset: number },
+  query: { limit: number; offset: number; announce: () => void },
   flags: ListDashboardsFlags,
   deps: typeof DEFAULT_DEPS,
 ): Promise<ListPage<DashboardResource>> {
   const config = deps.loadConfig();
+  query.announce();
 
   // The dashboard filter grammar documents `matches()` but not
   // `.lowerAscii()`, so `--match` uses the case-insensitive regex helper
@@ -133,17 +123,31 @@ async function fetchPage(
 
   const dashboards = response.dashboards;
   const totalCount = response.meta.totalCount;
+  const total = totalCount >= 0 ? totalCount : undefined;
 
   // Omitted items still consume slots in the page, so count them here;
   // otherwise a page filled with unreadable dashboards looks empty and the
   // user is told there is nothing left to fetch.
-  const full = dashboards.length + response.errors.length === query.limit;
+  const consumed = dashboards.length + response.errors.length;
+  const full = consumed === query.limit;
 
   return {
     rows: dashboards,
     // `meta.totalCount` is -1 when the API cannot compute a population total.
-    total: totalCount >= 0 ? totalCount : undefined,
-    nextOffset: full ? query.offset + query.limit : null,
+    total,
+    // The table hint has always been shown for a full page, whatever the total.
+    tableNextOffset: full ? query.offset + query.limit : null,
+    // Json and csv follow the total when there is one, so a full last page
+    // gets no hint and a short page with more behind it does. The omitted
+    // items count as consumed slots either way.
+    nextOffset:
+      total !== undefined
+        ? consumed > 0 && query.offset + consumed < total
+          ? query.offset + consumed
+          : null
+        : full
+          ? query.offset + query.limit
+          : null,
     // Items the API could not return. Always report them, including in
     // json/csv mode, so a short page isn't mistaken for a complete one.
     diagnostics: response.errors.map(
@@ -238,6 +242,8 @@ const spec: ListCommandSpec<
   paginate: "offset",
   defaultLimit: DEFAULT_LIMIT,
   maxLimit: MAX_LIMIT,
+  // Kept: `--limit 1.5` was never rejected locally.
+  allowFractionalLimit: true,
   limitBrief: `Maximum number of dashboards to return (${MIN_LIMIT}-${MAX_LIMIT})`,
   sort: { keys: SORT_FIELDS, uniqueKey: "id" },
   deps: DEFAULT_DEPS,

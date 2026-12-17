@@ -14,7 +14,6 @@ import { formatApiError } from "../../lib/format-error";
 import {
   createListRunner,
   defineListCommand,
-  rawColumns,
   type ColumnSpec,
   type ListCommandSpec,
   type ListKitFlags,
@@ -41,8 +40,11 @@ type FieldName = (typeof AVAILABLE_FIELDS)[number];
 
 const DEFAULT_FIELDS: FieldName[] = ["id", "label", "kind"];
 
-/** The columns `--fields` can pick for the table. */
-const TABLE_COLUMNS: ColumnSpec<DatasetResource>[] = [
+/**
+ * The columns `--fields` can pick for the table. Json and csv print the
+ * resources as returned; these columns also give the header of an empty csv.
+ */
+const COLUMNS: ColumnSpec<DatasetResource>[] = [
   {
     key: "id",
     header: "ID",
@@ -63,56 +65,6 @@ const TABLE_COLUMNS: ColumnSpec<DatasetResource>[] = [
     table: { flex: true },
   },
 ];
-
-// Every other field of the resource, which json and csv carry but the table
-// does not. CSV columns are this declared list, so a field the API adds
-// appears in json at once and in csv once it is listed here.
-const RAW_KEYS = [
-  "icon",
-  "source",
-  "lastUpdateSource",
-  "fieldList",
-  "validFromField",
-  "validToField",
-  "labelField",
-  "primaryKey",
-  "candidateKeys",
-  "foreignKeys",
-  "relatedKeys",
-  "groupingKey",
-  "correlationTags",
-  "isSource",
-  "dataSourceKind",
-  "interfaces",
-  "contentType",
-  "customFieldMappings",
-  "objectTags",
-  "alignment",
-  "compilationError",
-  "managedBy",
-  "dataTableViewState",
-  "defaultDashboard",
-  "defaultInstanceDashboard",
-  "isView",
-  "isMonitor",
-  "isMetricSMA",
-  "accelerationType",
-  "accelerationInfo",
-  "createdBy",
-  "updatedBy",
-  "createdAt",
-  "updatedAt",
-  "storageIntegration",
-  "storage",
-  "iceberg",
-  "definitionType",
-  "definition",
-  "changeImpact",
-  "defaultQueryWindowSeconds",
-  "score",
-] as const satisfies readonly (keyof DatasetResource)[];
-
-const COLUMNS = [...TABLE_COLUMNS, ...rawColumns<DatasetResource>(RAW_KEYS)];
 
 /**
  * Validates correlation-tag flag combinations: the two flags must be
@@ -183,11 +135,12 @@ const DEFAULT_DEPS = { loadConfig, listDatasets };
 export type ListDatasetsDeps = Partial<typeof DEFAULT_DEPS>;
 
 async function fetchPage(
-  query: { limit: number; offset: number },
+  query: { limit: number; offset: number; announce: () => void },
   flags: ListDatasetsFlags,
   deps: typeof DEFAULT_DEPS,
 ): Promise<ListPage<DatasetResource>> {
   const config = deps.loadConfig();
+  query.announce();
   const correlationTagKey = flags.correlationTagKey;
   const correlationTagValue = flags.correlationTagValue;
 
@@ -212,6 +165,8 @@ async function fetchPage(
   let totalCount = -1;
   let pageOffset = query.offset;
   let nextPageOffset: number | undefined;
+  let lastHasMore: boolean | undefined;
+  let semanticCap = false;
   let failedPage: { offset: number; error: unknown } | undefined;
   for (let pageIndex = 0; datasets.length < query.limit; pageIndex++) {
     const pageLimit = Math.min(query.limit - datasets.length, SERVER_PAGE_SIZE);
@@ -234,6 +189,7 @@ async function fetchPage(
     if (pageIndex === 0) totalCount = response.meta.totalCount;
     datasets.push(...response.datasets);
 
+    lastHasMore = readPagingMeta(response.meta).hasMore;
     nextPageOffset = offsetAfterPage({
       meta: response.meta,
       pageOffset,
@@ -244,6 +200,7 @@ async function fetchPage(
     if (flags.query != null && nextPageOffset > MAX_SEMANTIC_OFFSET) {
       // No --offset hint: semantic search returns 400 past this offset.
       nextPageOffset = undefined;
+      semanticCap = true;
       break;
     }
     pageOffset = nextPageOffset;
@@ -254,7 +211,16 @@ async function fetchPage(
     // `meta.totalCount = -1` signals "unknown" (set when `--query` is used);
     // only surface a true population total when the API reports one.
     total: totalCount >= 0 ? totalCount : undefined,
-    nextOffset: nextPageOffset ?? null,
+    // The table hint has always followed `nextPageOffset`, which falls back to
+    // page fullness for servers without `meta.hasMore`.
+    tableNextOffset: nextPageOffset ?? null,
+    // Json and csv follow a real server cursor. Only a server without
+    // `meta.hasMore` leaves the kit to work the next page out from the total.
+    // The semantic search cap and a failed page never get a hint.
+    nextOffset:
+      failedPage || semanticCap
+        ? null
+        : (nextPageOffset ?? (lastHasMore === undefined ? undefined : null)),
   };
   if (failedPage) {
     const remaining = query.limit - datasets.length;
@@ -372,6 +338,8 @@ const spec: ListCommandSpec<
   paginate: "offset",
   defaultLimit: DEFAULT_LIMIT,
   maxLimit: MAX_LIMIT,
+  // Kept: `--limit 1.5` was never rejected locally.
+  allowFractionalLimit: true,
   limitBrief: `Maximum number of datasets to return (${MIN_LIMIT}-${MAX_LIMIT}, fetched ${SERVER_PAGE_SIZE} per request)`,
   sort: { keys: ["label", "id", "kind", "updatedAt"], uniqueKey: "id" },
   deps: DEFAULT_DEPS,
