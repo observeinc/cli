@@ -11,6 +11,19 @@ Record a decision with these keys:
 - `resource` — REST/GraphQL resource folder name (for example `dataset`)
 - `maturity` — `ga` or `experimental`
 
+## Scaffold
+
+```bash
+bun run new-command <resource> <command> [--list] [--experimental] [--dry-run]
+```
+
+This writes the command file and its test, and registers the route in
+`src/commands/<resource>/index.ts` (and in `src/app.ts` for a new resource, just
+before `cli`). `--list` generates a list-kit command, `--experimental` sets
+`experimental: true`, and `--dry-run` prints the plan without writing. It
+refuses, changing nothing, if the file or the route already exists. It then
+prints the manual steps left; the sections below describe each one.
+
 ## API layer, only when needed
 
 Skip this section when the command reuses an existing backend helper.
@@ -44,7 +57,14 @@ Create `src/commands/<resource>/<command>.ts`.
 - List commands with filter flags: build CEL in `src/lib/cel.ts` and parse user
   input with helpers in `src/lib/parsers.ts` (pattern: `dataset list`).
 - Set `docs.brief` to an imperative one-liner.
-- Row/list commands: support `--format json|csv` and the `--json` shorthand.
+- Row/list commands: use `defineListCommand` from `src/lib/list-command`
+  (reference: `src/commands/dashboard/list.ts`, or scaffold one with
+  `--list`). The kit provides `--format table|json|csv`, `--json`, `--limit`,
+  `--offset`, the muted status lines, the pagination hints and the error line,
+  so none of the points below apply to a list command. Its hooks (`status`,
+  `summary`, `json`, `defaultFormat`, `parseLimit`) cover the exceptions; a
+  `list` route the kit cannot cover goes in `EXEMPT_LIST_ROUTES` in
+  `src/commands/list-commands.test.ts`, with the reason.
 - Tabular output: `formatTable()` from `src/lib/formatters/table`.
 - Structured output: wrap the context writer with `muteStatusWriter()` from
   `src/lib/writer`, with
@@ -106,6 +126,11 @@ Cover at minimum:
   treat `--json` as a substitute for `--format json` coverage.
 - Each flag-validation error your command defines
 
+A list-kit command also needs a `FIXTURES` entry in
+`src/commands/list-commands.test.ts`: the exact json, csv and empty csv for its
+`exampleRow`. The shared checks run on it; when the entry is missing, the test
+failure prints the strings the route produces now.
+
 ## Local verification
 
 ```bash
@@ -115,10 +140,10 @@ export PATH="$HOME/.bun/bin:$PATH"
 When generated sources already exist in the tree:
 
 ```bash
+bun test src scripts
 bun run typecheck
 bun run lint
 bun run format
-bun test src/commands/<resource>
 ```
 
 `bun run format` is check-only; `bun run format:fix` writes. `bun run test`

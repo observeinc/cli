@@ -85,17 +85,50 @@ src/
     ├── binary.ts       # Binary/executable utilities
     ├── shell.ts        # Shell command utilities
     ├── parsers.ts      # Input parsing utilities
+    ├── list-command.ts # List-command kit: defineListCommand (see "List commands" below)
     ├── cel.ts          # CEL expression support
     ├── writer.ts       # Output writer
     ├── stricli-wrappers.ts # defineCommand/defineRoutes (use these, not stricli's builders directly)
     ├── experimental.ts # Experimental-command feature (env gate, badge, hide)
     └── format-error.ts # Error formatting
+
+scripts/
+└── new-command.ts      # `bun run new-command`: scaffold a command (see "Adding or changing a command")
 ```
 
 ### Adding or changing a command
 
 Follow `.agents/skills/cli-command-lifecycle/SKILL.md`. It covers a new
 command, an experimental command, and a change to an existing command.
+
+Scaffold a new command with `bun run new-command <resource> <command>
+[--list] [--experimental] [--dry-run]`. It writes the command and its test,
+registers the route (in `src/commands/<resource>/index.ts`, and in
+`src/app.ts` for a new resource), and prints the manual steps left. It plans
+every write first and refuses, writing nothing, when a file or route already
+exists. `--list` generates a list-kit command; `--dry-run` only prints the
+plan.
+
+### List commands
+
+Every `list` command is built with `defineListCommand` from
+`src/lib/list-command.ts` (the kit). The command declares its columns, flags
+and a `fetchPage` function; the kit owns `--format table|json|csv`, `--json`,
+`--limit`/`--offset`, the exact json and csv output, status lines, pagination
+hints (on stderr for json and csv), the empty-result message and the
+`Error: ...` line with exit code 1. The reference command is
+`src/commands/dashboard/list.ts`.
+
+A command that needs more than that uses one of the kit's hooks: `status`,
+`summary` and `exampleEnvelope` with `ListPage.envelope`, `json`,
+`defaultFormat`, `parseLimit`, and an omitted `defaultLimit` (for a command
+that fetches everything). Do not add a parallel output path in the command.
+
+`src/commands/list-commands.test.ts` enforces this. Every `list` route must
+use the kit or be in `EXEMPT_LIST_ROUTES`, which pins the exempt routes and
+gives the reason for each. Add a route there only with a reason the kit cannot
+cover. A kit route also needs a `FIXTURES` entry (its exact json and csv);
+when it is missing, the test failure prints the strings the route produces.
 
 ### REST-Backed List Commands
 
