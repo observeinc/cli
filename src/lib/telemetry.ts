@@ -26,6 +26,14 @@ const SENSITIVE_FLAGS = new Set([
   "--gql-token",
 ]);
 
+// Extra flags to redact per top-level command group, on top of SENSITIVE_FLAGS.
+// Scoped by group so a flag that is sensitive in one group (e.g. `user --label`,
+// a person's full name) stays visible elsewhere (e.g. `source-dataset --label`).
+const SENSITIVE_FLAGS_BY_COMMAND_GROUP = new Map<string, readonly string[]>([
+  // User commands accept personal data: email, full name and IdP identity.
+  ["user", ["--email", "--label", "--sso-identity", "--ssoIdentity"]],
+]);
+
 /**
  * Derive a command-path span name from raw argv (e.g. "tag-value.list").
  *
@@ -53,16 +61,20 @@ export function commandNameFromArgv(argv: string[]): string {
 export function redactArgv(argv: string[]): string[] {
   if (argv[0] === "instrumentation" && argv[1] === "audit")
     return redactInstrumentationArgv(argv);
+  const groupFlags = SENSITIVE_FLAGS_BY_COMMAND_GROUP.get(argv[0] ?? "");
+  const sensitiveFlags = groupFlags
+    ? new Set([...SENSITIVE_FLAGS, ...groupFlags])
+    : SENSITIVE_FLAGS;
   const result: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === undefined) continue;
     const eqIdx = arg.indexOf("=");
-    if (eqIdx !== -1 && SENSITIVE_FLAGS.has(arg.slice(0, eqIdx))) {
+    if (eqIdx !== -1 && sensitiveFlags.has(arg.slice(0, eqIdx))) {
       result.push(`${arg.slice(0, eqIdx)}=<REDACTED>`);
       continue;
     }
-    if (SENSITIVE_FLAGS.has(arg) && i + 1 < argv.length) {
+    if (sensitiveFlags.has(arg) && i + 1 < argv.length) {
       result.push(arg, "<REDACTED>");
       i++;
       continue;
