@@ -25,6 +25,7 @@ import { sourceDatasetRoutes } from "./commands/source-dataset/index.js";
 import { storageIntegrationRoutes } from "./commands/storage-integration/index.js";
 import { tagRoutes } from "./commands/tag/index.js";
 import { tagValueRoutes } from "./commands/tag-value/index.js";
+import { userRoutes } from "./commands/user/index.js";
 import { CURRENT_CLI_VERSION } from "./lib/constants.js";
 import { defineRoutes } from "./lib/stricli-wrappers.js";
 
@@ -58,6 +59,7 @@ export const routes = defineRoutes({
     "storage-integration": storageIntegrationRoutes,
     instrumentation: instrumentationRoutes,
     chat: chatRoutes,
+    user: userRoutes,
     cli: cliRoutes,
   },
   defaultCommand: "help",

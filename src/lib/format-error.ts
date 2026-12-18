@@ -38,8 +38,18 @@ export const FEATURE_NOT_ENABLED_MESSAGE =
 // Pre-GA APIs answer `403 feature_not_enabled` while their backend flag is off
 // for the customer; any other 403 type (e.g. failed_authorization) is a real
 // permission error and keeps the server message.
+//
+// The APM service-monitoring endpoints are the exception: they answer
+// `403 failed_authorization` with this message when the flag is off. Match the
+// message until the API sends `feature_not_enabled`, then delete this.
+const APM_PREVIEW_DISABLED_MESSAGE = "will be enabled at a later date";
+
 async function isFeatureNotEnabled(response: Response): Promise<boolean> {
-  return (await responseErrorType(response)) === "feature_not_enabled";
+  const { type, message } = await parseErrorBody(response);
+  return (
+    type === "feature_not_enabled" ||
+    (message?.includes(APM_PREVIEW_DISABLED_MESSAGE) ?? false)
+  );
 }
 
 /** The `type` field of a REST error body, if there is one. */
@@ -51,16 +61,26 @@ export async function errorType(error: unknown): Promise<string | undefined> {
 async function responseErrorType(
   response: Response,
 ): Promise<string | undefined> {
+  return (await parseErrorBody(response)).type;
+}
+
+/** The `type` and `message` fields of a REST error body, when it is JSON. */
+async function parseErrorBody(
+  response: Response,
+): Promise<{ type?: string; message?: string }> {
   try {
     const parsed: unknown = JSON.parse(await response.clone().text());
     if (parsed != null && typeof parsed === "object") {
-      const type = (parsed as Record<string, unknown>).type;
-      return typeof type === "string" ? type : undefined;
+      const { type, message } = parsed as Record<string, unknown>;
+      return {
+        type: typeof type === "string" ? type : undefined,
+        message: typeof message === "string" ? message : undefined,
+      };
     }
   } catch {
     // not JSON
   }
-  return undefined;
+  return {};
 }
 
 async function readResponseErrorBody(response: Response): Promise<string> {

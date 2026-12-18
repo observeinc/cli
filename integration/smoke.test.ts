@@ -100,6 +100,28 @@ describe("CLI integration smoke", () => {
     });
   });
 
+  // Service monitoring is gated per customer. A tenant without it answers 403,
+  // which formatApiError maps to FEATURE_NOT_ENABLED_MESSAGE. When enabled,
+  // --json emits { interval, servicesHealth, meta }.
+  test("apm service-health list returns the response envelope when enabled", async () => {
+    await withIntegrationFixture(tenant, async (fixture) => {
+      const result = await fixture.runCli`
+        observe apm service-health list \
+          --json \
+          --interval 1h \
+          --limit 1
+      `;
+      if (result.exitCode === 0) {
+        const response = parseJsonOutput(result) as {
+          servicesHealth: unknown[];
+        };
+        expect(Array.isArray(response.servicesHealth)).toBe(true);
+      } else {
+        expect(result.stderr).toContain(FEATURE_NOT_ENABLED_MESSAGE);
+      }
+    });
+  });
+
   test("query runs against a dataset from the tenant", async () => {
     await withIntegrationFixture(tenant, async (fixture) => {
       // Pick any dataset from the tenant (all tenants are guaranteed to have at least the System dataset).

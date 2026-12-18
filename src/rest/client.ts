@@ -15,6 +15,7 @@ import {
   MonitorApi,
   TagsApi,
   TagValuesApi,
+  UsersApi,
 } from "./generated";
 import type { Config } from "../lib/config";
 import { createApiConfiguration } from "./api-config";
@@ -36,6 +37,7 @@ export class ObserveRestSDK {
   public storageIntegrationsApi: StorageIntegrationsApi;
   public externalSharesApi: ExternalSharesApi;
   public ingestTokensApi: IngestTokensApi;
+  public usersApi: UsersApi;
 
   constructor(_config: Config) {
     const config = createApiConfiguration(_config);
@@ -56,5 +58,6 @@ export class ObserveRestSDK {
     this.storageIntegrationsApi = new StorageIntegrationsApi(config);
     this.externalSharesApi = new ExternalSharesApi(config);
     this.ingestTokensApi = new IngestTokensApi(config);
+    this.usersApi = new UsersApi(config);
   }
 }

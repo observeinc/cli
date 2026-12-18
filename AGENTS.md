@@ -34,7 +34,7 @@ src/
 ├── context.ts          # CLI context (process, env)
 ├── commands/           # CLI commands organized by resource
 │   ├── alert/          # Alert commands (list, view)
-│   ├── apm/            # APM commands: service list, environment list, invocation-graph
+│   ├── apm/            # APM commands: service list, environment list, invocation-graph; service-health list, service-alert list, service-monitor list (experimental: gated + hidden)
 │   ├── monitor/        # Monitor commands
 │   │   └── mute/       # Monitor mute commands (list, view, create, update, delete)
 │   ├── auth/           # Auth commands (configure, login, logout, status)
@@ -57,6 +57,7 @@ src/
 │   ├── storage-integration/ # Storage integration commands: list, view (experimental: gated + hidden)
 │   ├── tag/            # Tag commands (list); also aliased as `tag-key` (hidden)
 │   ├── tag-value/      # Tag value commands (list)
+│   ├── user/           # User commands: create (experimental: gated + hidden)
 │   ├── query.ts        # OPAL query execution
 │   └── help.ts         # Help command
 ├── gql/                # GraphQL layer
