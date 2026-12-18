@@ -5,33 +5,14 @@ import { buildContext } from "../../context";
 import { EXPERIMENTAL_ENV_VAR } from "../../lib/experimental";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { updateUser } from "../../rest/user/update-user";
-import {
-  ResponseError,
-  type User,
-  UsersKind,
-  UsersStatus,
-  UsersUpdateStatus,
-} from "../../rest/generated";
+import { UsersUpdateStatus } from "../../rest/generated";
+import { apiError, configStub, userStub } from "../../rest/user/test-fixtures";
 import { buildUpdateUserBody, update, UpdateUserFlagError } from "./update";
 
 suppressAnsiColor();
 
-const userStub: User = {
-  id: "42",
-  kind: UsersKind.User,
-  email: "ada@example.com",
-  label: "Ada Lovelace",
-  status: UsersStatus.Active,
-  expiresAt: null,
-  createdAt: "2026-10-01T00:00:00Z",
-  updatedAt: "2026-10-02T00:00:00Z",
-};
-
-const config = {
-  customerId: "123",
-  token: "tok",
-  domain: "observeinc.com",
-};
+const user = userStub();
+const config = configStub;
 
 const loadConfigMock = mock(() => config);
 const updateUserMock = mock<typeof updateUser>();
@@ -52,7 +33,7 @@ function expectFlagErrorCode(flags: Parameters<typeof buildUpdateUserBody>[0]) {
 async function runUpdate(
   flags: Parameters<typeof update>[0],
   testDeps: Parameters<typeof update>[2] = deps,
-  id: string = userStub.id,
+  id: string = user.id,
 ) {
   const mockContext = createMockContext();
   await update.call(mockContext.context, flags, id, testDeps);
@@ -61,15 +42,6 @@ async function runUpdate(
     stderr: mockContext.stderr.join(""),
     exitCode: mockContext.getExitCode(),
   };
-}
-
-function apiError(status: number) {
-  return new ResponseError(
-    new Response(JSON.stringify({ type: "invalid", message: "bad" }), {
-      status,
-      headers: { "content-type": "application/json" },
-    }),
-  );
 }
 
 describe("buildUpdateUserBody", () => {
@@ -139,7 +111,7 @@ describe("user update", () => {
   // Reset (not just clear) so a queued mockImplementationOnce never leaks across tests.
   beforeEach(() => {
     updateUserMock.mockReset();
-    updateUserMock.mockImplementation(() => Promise.resolve(userStub));
+    updateUserMock.mockImplementation(() => Promise.resolve(user));
     loadConfigMock.mockReset();
     loadConfigMock.mockImplementation(() => config);
   });
@@ -151,23 +123,23 @@ describe("user update", () => {
     expect(exitCode).toBeUndefined();
     expect(updateUserMock).toHaveBeenCalledTimes(1);
     const call = updateUserMock.mock.calls[0]![0];
-    expect(call.id).toBe(userStub.id);
+    expect(call.id).toBe(user.id);
     expect(call.body).toStrictEqual({ status: UsersUpdateStatus.Active });
     expect(call.config).toBe(config);
     // The id and email are the data printed for the user; only their presence is
     // asserted, not the sentence around them.
-    expect(stdout).toContain(userStub.id);
-    expect(stdout).toContain(userStub.email!);
+    expect(stdout).toContain(user.id);
+    expect(stdout).toContain(user.email!);
   });
 
   test("falls back to the label when the user has no email", async () => {
     updateUserMock.mockImplementationOnce(() =>
-      Promise.resolve({ ...userStub, email: null }),
+      Promise.resolve({ ...user, email: null }),
     );
     const { stdout } = await runUpdate({ label: "Ada" });
     // With no email the label is the identifying value printed; wording is not asserted.
-    expect(stdout).toContain(userStub.label);
-    expect(stdout).toContain(userStub.id);
+    expect(stdout).toContain(user.label);
+    expect(stdout).toContain(user.id);
   });
 
   test("--clear-expires-at sends expiresAt: null to the API", async () => {
@@ -183,7 +155,7 @@ describe("user update", () => {
       json: true,
     });
     // JSON.parse throws if a muted status line such as "Updating user..." leaked.
-    expect(JSON.parse(stdout)).toEqual(userStub);
+    expect(JSON.parse(stdout)).toEqual(user);
     expect(stderr).toBe("");
     expect(exitCode).toBeUndefined();
   });
