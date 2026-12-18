@@ -11,6 +11,7 @@ import {
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
 import { muteStatusWriter } from "../../lib/writer";
+import { formatUserSummary } from "./shared";
 
 interface CreateUserFlags {
   email: string;
@@ -80,8 +81,7 @@ function formatCreateResult({
   user: User;
   signInMethod: UsersSignInMethod;
 }) {
-  // The API returns `email: null` for accounts that have none; fall back to the label.
-  const userSummary = `${chalk.bold(user.email ?? user.label)} (id ${user.id})`;
+  const userSummary = formatUserSummary(user);
   switch (classifyCreateOutcome({ signInMethod })) {
     case "invited":
       return chalk.green("Invited ") + userSummary;
