@@ -388,4 +388,32 @@ describe("chat argv redaction", () => {
       "chat.search",
     );
   });
+
+  test("chat is detected after the help command", async () => {
+    const { redactArgv, commandNameFromArgv } = await import("./telemetry");
+    expect(redactArgv(["help", "chat", "search", "checkout latency"])).toEqual([
+      "help",
+      "chat",
+      "search",
+      "<REDACTED>",
+    ]);
+    expect(commandNameFromArgv(["help", "chat", "search", "checkout"])).toBe(
+      "chat.search",
+    );
+    expect(redactArgv(["--json", "help", "chat", "view", "abc-123"])).toEqual([
+      "--json",
+      "help",
+      "chat",
+      "view",
+      "<REDACTED>",
+    ]);
+    expect(redactArgv(["help", "dashboard", "list"])).toEqual([
+      "help",
+      "dashboard",
+      "list",
+    ]);
+    expect(commandNameFromArgv(["help", "dashboard", "list"])).toBe(
+      "help.dashboard.list",
+    );
+  });
 });

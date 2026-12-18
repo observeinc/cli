@@ -118,7 +118,13 @@ function redactChatArgv(argv: string[], start: number): string[] {
 
 /** Index of `chat` when it is the first non-flag token (so `--help chat ...` counts), else -1. */
 function chatStart(argv: string[]): number {
-  const first = argv.findIndex((token) => !token.startsWith("-"));
+  const isCommand = (token: string) => !token.startsWith("-");
+  let first = argv.findIndex(isCommand);
+  // `observe help chat ...` re-runs its positionals, so treat it as chat too.
+  if (first >= 0 && argv[first] === "help") {
+    const next = argv.slice(first + 1).findIndex(isCommand);
+    first = next >= 0 ? first + 1 + next : -1;
+  }
   return first >= 0 && argv[first] === "chat" ? first : -1;
 }
 
