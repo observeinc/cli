@@ -18,6 +18,7 @@ import { ingestTokenRoutes } from "./commands/ingest-token/index.js";
 import { metricRoutes } from "./commands/metric/index.js";
 import { monitorRoutes } from "./commands/monitor/index.js";
 import { queryCommand } from "./commands/query.js";
+import { referenceTableRoutes } from "./commands/reference-table/index.js";
 import { inboundShareRoutes } from "./commands/inbound-share/index.js";
 import { skillRoutes } from "./commands/skill/index.js";
 import { sourceDatasetRoutes } from "./commands/source-dataset/index.js";
@@ -58,6 +59,7 @@ export const routes = defineRoutes({
     "storage-integration": storageIntegrationRoutes,
     instrumentation: instrumentationRoutes,
     user: userRoutes,
+    "reference-table": referenceTableRoutes,
     cli: cliRoutes,
   },
   defaultCommand: "help",

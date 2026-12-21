@@ -7,10 +7,11 @@
 
 import { saveDataset as gqlSaveDataset } from "../src/gql/dataset/save-dataset";
 import { listDatasets } from "../src/rest/dataset/list-datasets";
+import { createReferenceTable } from "../src/rest/reference-table/create-reference-table";
 import { createSkill as restCreateSkill } from "../src/rest/skill/create-skill";
 import { getDefaultWorkspace } from "../src/gql/workspace/get-default-workspace";
 import { SkillVisibility } from "../src/rest/generated";
-import { deleteDataset, deleteSkill } from "./cleanup";
+import { deleteDataset, deleteReferenceTable, deleteSkill } from "./cleanup";
 import type { IntegrationFixture } from "./fixture";
 
 export const TEST_DATASET_DESCRIPTION = "integration test fixture";
@@ -89,4 +90,21 @@ export async function createTestSkill(
   fixture.registerCleanup(() => deleteSkill(config, skill.id));
 
   return skill;
+}
+
+/** Create a reference table from CSV via REST (the CLI only loads query results). */
+export async function createTestReferenceTable(
+  fixture: IntegrationFixture,
+  name: string,
+  csv: string,
+): Promise<{ id: string; datasetId: string }> {
+  const config = fixture.tenant;
+  const { id, datasetId } = await createReferenceTable({ config, name, csv });
+  if (id === undefined || datasetId === undefined) {
+    throw new Error(`reference table ${name} came back without an id`);
+  }
+
+  fixture.registerCleanup(() => deleteReferenceTable(config, id));
+
+  return { id, datasetId };
 }

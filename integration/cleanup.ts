@@ -8,6 +8,7 @@ import { deleteDatastream as gqlDeleteDatastream } from "../src/gql/datastream/d
 import { deleteDataset as gqlDeleteDataset } from "../src/gql/dataset/delete-dataset";
 import { untrackShareTable } from "../src/rest/inbound-share/untrack-share-table";
 import { deleteIngestToken } from "../src/rest/ingest-token/delete-ingest-token";
+import { deleteReferenceTable as restDeleteReferenceTable } from "../src/rest/reference-table/delete-reference-table";
 import { deleteSkill as restDeleteSkill } from "../src/rest/skill/delete-skill";
 import { deleteSourceDataset as restDeleteSourceDataset } from "../src/rest/source-dataset/delete-source-dataset";
 import type { Config } from "../src/lib/config";
@@ -54,4 +55,11 @@ export async function untrackTrackedShareTable(
 
 export async function deleteSkill(config: Config, id: string): Promise<void> {
   await restDeleteSkill({ config, id });
+}
+
+export async function deleteReferenceTable(
+  config: Config,
+  id: string,
+): Promise<void> {
+  await restDeleteReferenceTable({ config, id });
 }

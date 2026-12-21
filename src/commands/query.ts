@@ -5,6 +5,7 @@ import { loadConfig } from "../lib/config";
 import { formatApiError } from "../lib/format-error";
 import { muteStatusWriter } from "../lib/writer";
 import {
+  type TimeWindowFlags,
   timeWindowFlags,
   resolveWindow,
   concretizeWindow,
@@ -30,12 +31,13 @@ import { transposeColumnsToRows } from "../lib/transpose";
 
 type OutputFormat = "table" | "json" | "csv";
 
-interface QueryDatasetFlags {
+/** The flags that pick an OPAL query and the time window it runs over. */
+export interface OpalQueryFlags extends TimeWindowFlags {
   input: readonly string[];
   pipeline?: string;
-  start?: string;
-  end?: string;
-  interval?: string;
+}
+
+interface QueryDatasetFlags extends OpalQueryFlags {
   limit: number;
   format?: OutputFormat;
   json?: boolean;
@@ -43,6 +45,51 @@ interface QueryDatasetFlags {
 
 const DEFAULT_INTERVAL = "1h";
 const DEFAULT_LIMIT = 100;
+
+/**
+ * Stricli definitions of `OpalQueryFlags`. `observe reference-table load start`
+ * takes them too, so a query that works here loads the same rows there.
+ */
+export const opalQueryFlags = {
+  input: {
+    kind: "parsed",
+    parse: String,
+    brief:
+      "Dataset ID to use as a query input (repeat for multiple; duplicate IDs ignored).",
+    variadic: true,
+  },
+  pipeline: {
+    kind: "parsed",
+    parse: String,
+    brief: "OPAL pipeline to execute",
+    optional: true,
+  },
+  ...timeWindowFlags,
+} as const;
+
+export const opalQueryAliases = {
+  i: "input",
+  p: "pipeline",
+  s: "start",
+  e: "end",
+  t: "interval",
+} as const;
+
+/**
+ * The unique input dataset ids, in first-seen order, the pipeline and the time
+ * window (the last hour by default). Throws on no input or a bad window.
+ */
+export function parseOpalQueryFlags(flags: OpalQueryFlags) {
+  const datasetIds = [...new Set(flags.input)];
+  if (datasetIds.length === 0) {
+    throw new Error("At least one --input dataset ID is required");
+  }
+  return {
+    datasetIds,
+    pipeline: flags.pipeline ?? "",
+    window: concretizeWindow(resolveWindow(flags), DEFAULT_INTERVAL),
+  };
+}
 
 // Backends are injected via the optional `deps` parameter so tests can swap
 // in stubs without using `mock.module`, which is process-global in bun and
@@ -63,22 +110,24 @@ export async function query(
     getDataset: getDatasetImpl = getDataset,
     datasetQueryOutput: datasetQueryOutputImpl = datasetQueryOutput,
   } = deps;
-  const { input: rawDatasetIds, pipeline: opal } = flags;
   const format = flags.json ? ("json" as const) : flags.format;
   const { process, writer: _writer } = this;
   const writer = muteStatusWriter(_writer, {
     muted: format === "json" || format === "csv",
   });
 
+  let opalQuery: ReturnType<typeof parseOpalQueryFlags>;
+  try {
+    opalQuery = parseOpalQueryFlags(flags);
+  } catch (error) {
+    writer.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+    return;
+  }
+  const { datasetIds, pipeline, window } = opalQuery;
+
   try {
     const config = loadConfigImpl();
-
-    const datasetIds = [...new Set(rawDatasetIds)];
-    if (datasetIds.length === 0) {
-      writer.error("At least one --input dataset ID is required");
-      process.exitCode = 1;
-      return;
-    }
 
     writer.info("Fetching dataset schema...");
 
@@ -97,7 +146,7 @@ export async function query(
 
     const stage: StageInput = {
       stageId: "main",
-      pipeline: opal ?? "",
+      pipeline,
       inputs: stageInputs,
       pagination: {
         initialRows: `${flags.limit}`,
@@ -115,7 +164,7 @@ export async function query(
       config,
       variables: {
         query: [stage],
-        params: concretizeWindow(resolveWindow(flags), DEFAULT_INTERVAL),
+        params: window,
         opalVersion: OpalVersion.V2026_09_30,
       },
     });
@@ -261,20 +310,7 @@ export const queryCommand = defineCommand({
   loader: async () => query,
   parameters: {
     flags: {
-      input: {
-        kind: "parsed",
-        parse: String,
-        brief:
-          "Dataset ID to use as a query input (repeat for multiple; duplicate IDs ignored).",
-        variadic: true,
-      },
-      pipeline: {
-        kind: "parsed",
-        parse: String,
-        brief: "OPAL pipeline to execute",
-        optional: true,
-      },
-      ...timeWindowFlags,
+      ...opalQueryFlags,
       limit: {
         kind: "parsed",
         parse: parseLimit,
@@ -294,11 +330,7 @@ export const queryCommand = defineCommand({
       },
     },
     aliases: {
-      i: "input",
-      p: "pipeline",
-      s: "start",
-      e: "end",
-      t: "interval",
+      ...opalQueryAliases,
       l: "limit",
     },
   },
