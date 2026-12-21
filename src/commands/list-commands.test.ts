@@ -27,6 +27,12 @@ export const EXEMPT_LIST_ROUTES: Record<string, string> = {
     "Two modes with different row shapes and columns, so the empty csv header differs by mode. Local validation errors have no `Error:` prefix. The remote table hint uses the page before `--match` filtering and only follows a non-empty table.",
   "inbound-share table list":
     "Three paths (tracked across shares, tracked in one share, untracked) with different columns. The untracked table ends with a `Track one with: ...` footer instead of a page hint. Validation and 404 lines have no `Error:` prefix.",
+  "apm service-health list":
+    "Added after the list kit; migrating it onto the kit is a follow-up.",
+  "apm service-alert list":
+    "Added after the list kit; migrating it onto the kit is a follow-up.",
+  "apm service-monitor list":
+    "Added after the list kit; migrating it onto the kit is a follow-up.",
 };
 
 interface Entry {
@@ -614,8 +620,11 @@ describe("list route enumeration", () => {
     expect(missing).toEqual([]);
   });
 
-  test("EXEMPT_LIST_ROUTES is pinned to four routes", () => {
+  test("EXEMPT_LIST_ROUTES is pinned to seven routes", () => {
     expect(Object.keys(EXEMPT_LIST_ROUTES).sort()).toEqual([
+      "apm service-alert list",
+      "apm service-health list",
+      "apm service-monitor list",
       "auth profile list",
       "dataset correlation-tag list",
       "inbound-share table list",
