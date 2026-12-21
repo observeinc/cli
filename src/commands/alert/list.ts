@@ -1,6 +1,4 @@
-import { defineCommand } from "../../lib/stricli-wrappers";
 import chalk from "chalk";
-import type { LocalContext } from "../../context";
 import { listAlerts } from "../../rest/alert/list-alerts";
 import {
   type AlertResource,
@@ -10,17 +8,15 @@ import {
 } from "../../rest/generated";
 import { celMatchesInsensitive } from "../../lib/cel";
 import { loadConfig } from "../../lib/config";
-import { formatApiError } from "../../lib/format-error";
-import { muteStatusWriter } from "../../lib/writer";
-import { parseNonNegativeInt } from "../../lib/parsers";
 import {
-  formatTable,
-  createColumnHelper,
-  type ColumnDef,
-} from "../../lib/formatters/table";
-import { renderAsCSV } from "../../lib/formatters/csv";
+  createListRunner,
+  defineListCommand,
+  type ColumnSpec,
+  type ListCommandSpec,
+  type ListKitFlags,
+  type ListPage,
+} from "../../lib/list-command";
 
-type OutputFormat = "json" | "csv";
 type SortField =
   | "id"
   | "level"
@@ -29,15 +25,11 @@ type SortField =
   | "monitor.id"
   | "monitor.label";
 
-interface ListAlertsFlags {
+interface ListAlertsFlags extends ListKitFlags {
   match?: string;
   level?: AlertLevel[];
   active?: boolean;
-  limit: number;
-  offset?: number;
   sort?: SortField;
-  format?: OutputFormat;
-  json?: boolean;
   fields?: FieldName[];
 }
 
@@ -76,128 +68,83 @@ function levelColor(level: AlertLevel): string {
   }
 }
 
-const col = createColumnHelper<AlertResource>();
-
-const FIELD_COLUMNS = {
-  id: col.accessor((row) => row.id, {
-    header: "ID",
-  }),
-  level: col.accessor((row) => row.level, {
+/** The columns `--fields` can pick; they also give the header of an empty csv. */
+const COLUMNS: ColumnSpec<AlertResource>[] = [
+  { key: "id", header: "ID", value: (row) => row.id },
+  {
+    key: "level",
     header: "LEVEL",
-    format: levelColor,
-  }),
-  status: col.accessor((row) => row.status, {
+    value: (row) => row.level,
+    table: { format: levelColor },
+  },
+  {
+    key: "status",
     header: "STATUS",
-    format: (value) =>
-      value === AlertStatus.Active ? chalk.green(value) : chalk.dim(value),
-  }),
-  monitorName: col.accessor(
-    (row) => row.monitor.record?.name ?? row.monitor.id,
-    {
-      header: "MONITOR",
+    value: (row) => row.status,
+    table: {
+      format: (value: AlertStatus) =>
+        value === AlertStatus.Active ? chalk.green(value) : chalk.dim(value),
     },
-  ),
-  start: col.accessor((row) => row.start, {
-    header: "START",
-  }),
-  end: col.accessor((row) => row.end ?? "-", {
-    header: "END",
-  }),
-  muted: col.accessor((row) => row.muted, {
+  },
+  {
+    key: "monitorName",
+    header: "MONITOR",
+    value: (row) => row.monitor.record?.name ?? row.monitor.id,
+  },
+  { key: "start", header: "START", value: (row) => row.start },
+  { key: "end", header: "END", value: (row) => row.end ?? "-" },
+  {
+    key: "muted",
     header: "MUTED",
-    format: (value) => (value ? chalk.yellow("Yes") : chalk.dim("No")),
-  }),
-} satisfies Record<FieldName, ColumnDef<AlertResource>>;
+    value: (row) => row.muted,
+    table: {
+      format: (value: boolean) =>
+        value ? chalk.yellow("Yes") : chalk.dim("No"),
+    },
+  },
+];
 
 export interface ListAlertsDeps {
   loadConfig?: typeof loadConfig;
 }
 
-export async function list(
-  this: LocalContext,
-  flags: ListAlertsFlags,
-  deps: ListAlertsDeps = {},
-): Promise<void> {
-  const { loadConfig: loadConfigImpl = loadConfig } = deps;
-  const { process, writer: _writer } = this;
+const DEFAULT_DEPS: Required<ListAlertsDeps> = { loadConfig };
 
-  const format = flags.json ? ("json" as const) : flags.format;
-  const writer = muteStatusWriter(_writer, {
-    muted: format === "json" || format === "csv",
+async function fetchPage(
+  query: { limit: number; announce: () => void },
+  flags: ListAlertsFlags,
+  deps: Required<ListAlertsDeps>,
+): Promise<ListPage<AlertResource>> {
+  const config = deps.loadConfig();
+  query.announce();
+
+  const filters: string[] = [];
+  if (flags.match) {
+    filters.push(celMatchesInsensitive("monitor.label", flags.match));
+  }
+  if (flags.level) {
+    const levelExprs = flags.level.map((l) => `level == "${l}"`);
+    filters.push(`(${levelExprs.join(" || ")})`);
+  }
+  if (flags.active != null) {
+    filters.push(`status == "${flags.active ? "Active" : "Ended"}"`);
+  }
+  const filter = filters.length > 0 ? filters.join(" && ") : undefined;
+
+  const result = await listAlerts({
+    config,
+    filter,
+    limit: query.limit,
+    // Left out of the request when --offset is not given.
+    offset: flags.offset,
+    orderBy: flags.sort,
   });
 
-  try {
-    const config = loadConfigImpl();
-
-    writer.info("Searching alerts...");
-
-    const filters: string[] = [];
-    if (flags.match) {
-      filters.push(celMatchesInsensitive("monitor.label", flags.match));
-    }
-    if (flags.level) {
-      const levelExprs = flags.level.map((l) => `level == "${l}"`);
-      filters.push(`(${levelExprs.join(" || ")})`);
-    }
-    if (flags.active != null) {
-      filters.push(`status == "${flags.active ? "Active" : "Ended"}"`);
-    }
-    const filter = filters.length > 0 ? filters.join(" && ") : undefined;
-
-    const result = await listAlerts({
-      config,
-      filter,
-      limit: flags.limit,
-      offset: flags.offset,
-      orderBy: flags.sort,
-    });
-
-    const alerts = result.alerts;
-    const fieldNames = flags.fields ?? DEFAULT_FIELDS;
-
-    if (format === "json") {
-      writer.write(JSON.stringify(alerts, null, 2));
-      return;
-    }
-
-    if (format === "csv") {
-      writer.write(renderAsCSV(alerts));
-      return;
-    }
-
-    if (alerts.length === 0) {
-      writer.warn("No alerts found.");
-      return;
-    }
-
-    writer.write(chalk.green(`Found ${alerts.length} alert(s):\n`));
-
-    const columns = fieldNames.map((field) => FIELD_COLUMNS[field]);
-    writer.write(formatTable(alerts, columns));
-
-    if (alerts.length === flags.limit) {
-      const nextOffset = (flags.offset ?? 0) + flags.limit;
-      writer.info(
-        `\nMore results may be available. Use --offset ${nextOffset} to see the next page.`,
-      );
-    }
-  } catch (error) {
-    writer.error(`Error: ${await formatApiError(error)}`);
-    process.exitCode = 1;
-  }
+  return { rows: result.alerts };
 }
 
 const MAX_LIMIT = 1000;
-const MIN_LIMIT = 1;
 const DEFAULT_LIMIT = 100;
-
-function parseLimit(value: string): number {
-  const num = Number(value);
-  if (isNaN(num) || num < MIN_LIMIT || num > MAX_LIMIT) {
-    throw new Error(`Limit must be between ${MIN_LIMIT} and ${MAX_LIMIT}`);
-  }
-  return num;
-}
 
 function parseFields(value: string): FieldName[] {
   const fields = value.split(",").map((f) => f.trim()) as FieldName[];
@@ -225,82 +172,81 @@ function parseLevels(value: string): AlertLevel[] {
   return levels;
 }
 
-export const listCommand = defineCommand({
-  loader: async () => list,
-  parameters: {
-    positional: {
-      kind: "tuple",
-      parameters: [],
+const spec: ListCommandSpec<
+  AlertResource,
+  ListAlertsFlags,
+  Required<ListAlertsDeps>
+> = {
+  noun: "alert",
+  status: "Searching alerts...",
+  columns: COLUMNS,
+  tableKeys: (flags) => flags.fields ?? DEFAULT_FIELDS,
+  flags: {
+    match: {
+      kind: "parsed",
+      parse: String,
+      brief: "Search alerts by monitor name substring",
+      optional: true,
     },
-    flags: {
-      match: {
-        kind: "parsed",
-        parse: String,
-        brief: "Search alerts by monitor name substring",
-        optional: true,
-      },
-      level: {
-        kind: "parsed",
-        parse: parseLevels,
-        brief: `Filter by level(s): ${VALID_LEVELS.join(", ")}`,
-        optional: true,
-      },
-      active: {
-        kind: "boolean",
-        brief: "Filter by active status (true/false)",
-        optional: true,
-      },
-      limit: {
-        kind: "parsed",
-        parse: parseLimit,
-        brief: `Maximum number of alerts to return (${MIN_LIMIT}-${MAX_LIMIT})`,
-        default: String(DEFAULT_LIMIT),
-      },
-      offset: {
-        kind: "parsed",
-        parse: parseNonNegativeInt,
-        brief: "Offset for pagination (skip this many results)",
-        optional: true,
-      },
-      sort: {
-        kind: "enum",
-        values: [
-          "id",
-          "level",
-          "status",
-          "start",
-          "monitor.id",
-          "monitor.label",
-        ],
-        brief:
-          "Sort results by field (prefix with - for descending, e.g. -start)",
-        optional: true,
-      },
-      format: {
-        kind: "enum",
-        values: ["json", "csv"],
-        brief: "Output format (json, csv)",
-        optional: true,
-      },
-      json: {
-        kind: "boolean",
-        brief: "Output as JSON (shorthand for --format=json)",
-        optional: true,
-      },
-      fields: {
-        kind: "parsed",
-        parse: parseFields,
-        brief: `Comma-separated list of fields: ${AVAILABLE_FIELDS.join(", ")}`,
-        optional: true,
-      },
+    level: {
+      kind: "parsed",
+      parse: parseLevels,
+      brief: `Filter by level(s): ${VALID_LEVELS.join(", ")}`,
+      optional: true,
     },
-    aliases: {
-      m: "match",
-      l: "limit",
-      s: "sort",
+    active: {
+      kind: "boolean",
+      brief: "Filter by active status (true/false)",
+      optional: true,
+    },
+    sort: {
+      kind: "enum",
+      values: ["id", "level", "status", "start", "monitor.id", "monitor.label"],
+      brief:
+        "Sort results by field (prefix with - for descending, e.g. -start)",
+      optional: true,
+    },
+    fields: {
+      kind: "parsed",
+      parse: parseFields,
+      brief: `Comma-separated list of fields: ${AVAILABLE_FIELDS.join(", ")}`,
+      optional: true,
     },
   },
+  aliases: {
+    m: "match",
+    s: "sort",
+  },
+  exampleRow: {
+    id: "41000301",
+    start: "2026-07-01T00:00:00Z",
+    end: null,
+    detectedStart: null,
+    detectedEnd: null,
+    status: AlertStatus.Active,
+    level: AlertLevelEnum.Critical,
+    groupingHash: "h1",
+    capturedValues: [],
+    context: [],
+    monitorVersion: "1",
+    monitor: {
+      id: "41000200",
+      record: { name: "High CPU", label: "High CPU", description: null },
+    },
+    muted: false,
+  },
+  paginate: "offset",
+  defaultLimit: DEFAULT_LIMIT,
+  maxLimit: MAX_LIMIT,
+  // Kept: `--limit 1.5` was never rejected locally.
+  allowFractionalLimit: true,
+  deps: DEFAULT_DEPS,
+  fetchPage,
   docs: {
     brief: "Search and list alerts in Observe",
   },
-});
+};
+
+export const list = createListRunner(spec);
+
+export const listCommand = defineListCommand(spec);

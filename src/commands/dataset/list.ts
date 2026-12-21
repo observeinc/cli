@@ -1,6 +1,4 @@
-import { defineCommand } from "../../lib/stricli-wrappers";
 import chalk from "chalk";
-import type { LocalContext } from "../../context";
 import { listDatasets } from "../../rest/dataset/list-datasets";
 import type {
   DatasetListResponse,
@@ -13,20 +11,18 @@ import {
 } from "../../lib/cel";
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
-import { muteStatusWriter, type Writer } from "../../lib/writer";
-import { parseNonNegativeInt } from "../../lib/parsers";
 import {
-  formatTable,
-  createColumnHelper,
-  type ColumnDef,
-} from "../../lib/formatters/table";
-import { renderAsCSV } from "../../lib/formatters/csv";
-
-type OutputFormat = "json" | "csv";
+  createListRunner,
+  defineListCommand,
+  type ColumnSpec,
+  type ListCommandSpec,
+  type ListKitFlags,
+  type ListPage,
+} from "../../lib/list-command";
 
 type SortField = "label" | "id" | "kind" | "updatedAt";
 
-interface ListDatasetsFlags {
+interface ListDatasetsFlags extends ListKitFlags {
   match?: string;
   /** Deprecated alias for `match`, kept for backwards compatibility. */
   label?: string;
@@ -34,11 +30,7 @@ interface ListDatasetsFlags {
   query?: string;
   correlationTagKey?: string;
   correlationTagValue?: string;
-  limit: number;
-  offset?: number;
   sort?: SortField;
-  format?: OutputFormat;
-  json?: boolean;
   fields?: FieldName[];
 }
 
@@ -48,25 +40,31 @@ type FieldName = (typeof AVAILABLE_FIELDS)[number];
 
 const DEFAULT_FIELDS: FieldName[] = ["id", "label", "kind"];
 
-const col = createColumnHelper<DatasetResource>();
-
-const FIELD_COLUMNS: Record<FieldName, ColumnDef<DatasetResource>> = {
-  id: col.accessor((row) => row.id, {
+/**
+ * The columns `--fields` can pick for the table. Json and csv print the
+ * resources as returned; these columns also give the header of an empty csv.
+ */
+const COLUMNS: ColumnSpec<DatasetResource>[] = [
+  {
+    key: "id",
     header: "ID",
-    format: (value) => chalk.cyan(value),
-  }),
-  label: col.accessor((row) => row.label, {
-    header: "NAME",
-  }),
-  kind: col.accessor((row) => row.kind, {
+    value: (row) => row.id,
+    table: { format: (value: string) => chalk.cyan(value) },
+  },
+  { key: "label", header: "NAME", value: (row) => row.label },
+  {
+    key: "kind",
     header: "KIND",
-    format: (value) => chalk.dim(value),
-  }),
-  description: col.accessor((row) => row.description, {
+    value: (row) => row.kind,
+    table: { format: (value: string) => chalk.dim(value) },
+  },
+  {
+    key: "description",
     header: "DESCRIPTION",
-    flex: true,
-  }),
-};
+    value: (row) => row.description,
+    table: { flex: true },
+  },
+];
 
 /**
  * Validates correlation-tag flag combinations: the two flags must be
@@ -129,182 +127,124 @@ function offsetAfterPage({
   return hasMore && nextOffset != null ? nextOffset : undefined;
 }
 
-function writeDatasets({
-  writer,
-  format,
-  datasets,
-  totalCount,
-  fieldNames,
-  nextPageOffset,
-}: {
-  writer: Writer;
-  format: OutputFormat | undefined;
-  datasets: DatasetResource[];
-  totalCount: number;
-  fieldNames: FieldName[];
-  nextPageOffset: number | undefined;
-}) {
-  if (format === "json") {
-    writer.write(JSON.stringify(datasets, null, 2));
-    return;
-  }
-
-  if (format === "csv") {
-    writer.write(renderAsCSV(datasets));
-    return;
-  }
-
-  if (datasets.length === 0) {
-    writer.warn("No datasets found.");
-    return;
-  }
-
-  // `meta.totalCount = -1` signals "unknown" (set when `--query` is used);
-  // only surface a true population total when the API reports one.
-  const summary =
-    totalCount >= 0
-      ? `Found ${datasets.length} dataset(s) (${totalCount} total):\n`
-      : `Found ${datasets.length} dataset(s):\n`;
-  writer.write(chalk.green(summary));
-
-  const columns = fieldNames.map((field) => FIELD_COLUMNS[field]);
-
-  writer.write(formatTable(datasets, columns));
-
-  if (nextPageOffset !== undefined) {
-    writer.info(
-      `\nMore results may be available. Use --offset ${nextPageOffset} to see the next page.`,
-    );
-  }
-}
-
 // Backends are injected via the optional `deps` parameter so tests can swap
 // in stubs without using `mock.module`, which is process-global in bun and
 // leaks across test files.
-export interface ListDatasetsDeps {
-  loadConfig?: typeof loadConfig;
-  listDatasets?: typeof listDatasets;
-}
+const DEFAULT_DEPS = { loadConfig, listDatasets };
 
-export async function list(
-  this: LocalContext,
+export type ListDatasetsDeps = Partial<typeof DEFAULT_DEPS>;
+
+async function fetchPage(
+  query: { limit: number; offset: number; announce: () => void },
   flags: ListDatasetsFlags,
-  deps: ListDatasetsDeps = {},
-): Promise<void> {
-  const {
-    loadConfig: loadConfigImpl = loadConfig,
-    listDatasets: listD = listDatasets,
-  } = deps;
-  const format = flags.json ? ("json" as const) : flags.format;
-  const { process, writer: _writer } = this;
-  const writer = muteStatusWriter(_writer, {
-    muted: format === "json" || format === "csv",
-  });
+  deps: typeof DEFAULT_DEPS,
+): Promise<ListPage<DatasetResource>> {
+  const config = deps.loadConfig();
+  query.announce();
+  const correlationTagKey = flags.correlationTagKey;
+  const correlationTagValue = flags.correlationTagValue;
 
-  try {
-    validateDatasetFlags(flags);
+  // `--label` is the pre-GA name for `--match`; `--match` wins when both
+  // are supplied.
+  const match = flags.match ?? flags.label;
 
-    const config = loadConfigImpl();
-    const correlationTagKey = flags.correlationTagKey;
-    const correlationTagValue = flags.correlationTagValue;
+  const filter =
+    combineFilters([
+      match ? celFuzzyContains("label", match) : undefined,
+      correlationTagKey != null && correlationTagValue != null
+        ? celHasCorrelationTag(correlationTagKey, correlationTagValue)
+        : undefined,
+      flags.filter,
+    ]) ?? "";
 
-    writer.info("Fetching datasets...");
-
-    // `--label` is the pre-GA name for `--match`; `--match` wins when both
-    // are supplied.
-    const match = flags.match ?? flags.label;
-
-    const filter =
-      combineFilters([
-        match ? celFuzzyContains("label", match) : undefined,
-        correlationTagKey != null && correlationTagValue != null
-          ? celHasCorrelationTag(correlationTagKey, correlationTagValue)
-          : undefined,
-        flags.filter,
-      ]) ?? "";
-
-    // `query` (semantic search) and `filter` map 1:1 to the /v1/datasets
-    // params and are combinable — `filter` narrows the ranked results. Note
-    // the API ignores `orderBy` when `query` is set and returns
-    // `meta.totalCount = -1`, which the summary below already handles.
-    const datasets: DatasetResource[] = [];
-    let totalCount = -1;
-    let pageOffset = flags.offset ?? 0;
-    let nextPageOffset: number | undefined;
-    let failedPage: { offset: number; error: unknown } | undefined;
-    for (let pageIndex = 0; datasets.length < flags.limit; pageIndex++) {
-      const pageLimit = Math.min(
-        flags.limit - datasets.length,
-        SERVER_PAGE_SIZE,
-      );
-      let response: DatasetListResponse;
-      try {
-        response = await listD({
-          config,
-          filter,
-          query: flags.query,
-          limit: pageLimit,
-          offset: pageOffset,
-          orderBy: flags.sort,
-        });
-      } catch (error) {
-        if (pageIndex === 0) throw error;
-        failedPage = { offset: pageOffset, error };
-        nextPageOffset = undefined;
-        break;
-      }
-      if (pageIndex === 0) totalCount = response.meta.totalCount;
-      datasets.push(...response.datasets);
-
-      nextPageOffset = offsetAfterPage({
-        meta: response.meta,
-        pageOffset,
-        pageLimit,
-        rowsReturned: response.datasets.length,
+  // `query` (semantic search) and `filter` map 1:1 to the /v1/datasets
+  // params and are combinable — `filter` narrows the ranked results. Note
+  // the API ignores `orderBy` when `query` is set and returns
+  // `meta.totalCount = -1`, which the summary treats as an unknown total.
+  const datasets: DatasetResource[] = [];
+  let totalCount = -1;
+  let pageOffset = query.offset;
+  let nextPageOffset: number | undefined;
+  let lastHasMore: boolean | undefined;
+  // The next offset the server itself gave, as opposed to the fullness guess.
+  let serverCursor: number | undefined;
+  let semanticCap = false;
+  let failedPage: { offset: number; error: unknown } | undefined;
+  for (let pageIndex = 0; datasets.length < query.limit; pageIndex++) {
+    const pageLimit = Math.min(query.limit - datasets.length, SERVER_PAGE_SIZE);
+    let response: DatasetListResponse;
+    try {
+      response = await deps.listDatasets({
+        config,
+        filter,
+        query: flags.query,
+        limit: pageLimit,
+        offset: pageOffset,
+        orderBy: flags.sort,
       });
-      if (nextPageOffset === undefined || response.datasets.length === 0) break;
-      if (flags.query != null && nextPageOffset > MAX_SEMANTIC_OFFSET) {
-        // No --offset hint: semantic search returns 400 past this offset.
-        nextPageOffset = undefined;
-        break;
-      }
-      pageOffset = nextPageOffset;
+    } catch (error) {
+      if (pageIndex === 0) throw error;
+      failedPage = { offset: pageOffset, error };
+      nextPageOffset = undefined;
+      serverCursor = undefined;
+      break;
     }
+    if (pageIndex === 0) totalCount = response.meta.totalCount;
+    datasets.push(...response.datasets);
 
-    writeDatasets({
-      writer,
-      format,
-      datasets,
-      totalCount,
-      fieldNames: flags.fields ?? DEFAULT_FIELDS,
-      nextPageOffset,
+    const paging = readPagingMeta(response.meta);
+    lastHasMore = paging.hasMore;
+    serverCursor =
+      paging.hasMore && paging.nextOffset != null
+        ? paging.nextOffset
+        : undefined;
+    nextPageOffset = offsetAfterPage({
+      meta: response.meta,
+      pageOffset,
+      pageLimit,
+      rowsReturned: response.datasets.length,
     });
-
-    if (failedPage) {
-      const remaining = flags.limit - datasets.length;
-      writer.error(
-        `Stopped after ${datasets.length} dataset(s): the request at --offset ${failedPage.offset} failed: ${await formatApiError(failedPage.error)}\n` +
-          `Re-run with --offset ${failedPage.offset} --limit ${remaining} to fetch the rest.`,
-      );
-      process.exitCode = 1;
+    if (nextPageOffset === undefined || response.datasets.length === 0) break;
+    if (flags.query != null && nextPageOffset > MAX_SEMANTIC_OFFSET) {
+      // No --offset hint: semantic search returns 400 past this offset.
+      nextPageOffset = undefined;
+      serverCursor = undefined;
+      semanticCap = true;
+      break;
     }
-  } catch (error) {
-    writer.error(`Error: ${await formatApiError(error)}`);
-    process.exitCode = 1;
+    pageOffset = nextPageOffset;
   }
+
+  const page: ListPage<DatasetResource> = {
+    rows: datasets,
+    // `meta.totalCount = -1` signals "unknown" (set when `--query` is used);
+    // only surface a true population total when the API reports one.
+    total: totalCount >= 0 ? totalCount : undefined,
+    // The table hint has always followed `nextPageOffset`, which falls back to
+    // page fullness for servers without `meta.hasMore`. It was never shown
+    // when no rows were listed.
+    tableNextOffset: datasets.length === 0 ? null : (nextPageOffset ?? null),
+    // Json and csv follow a real server cursor. Only a server without
+    // `meta.hasMore` leaves the kit to work the next page out from the total
+    // and the rows listed, instead of from page fullness. The semantic search
+    // cap and a failed page never get a hint.
+    nextOffset:
+      failedPage || semanticCap
+        ? null
+        : (serverCursor ?? (lastHasMore === undefined ? undefined : null)),
+  };
+  if (failedPage) {
+    const remaining = query.limit - datasets.length;
+    page.failure =
+      `Stopped after ${datasets.length} dataset(s): the request at --offset ${failedPage.offset} failed: ${await formatApiError(failedPage.error)}\n` +
+      `Re-run with --offset ${failedPage.offset} --limit ${remaining} to fetch the rest.`;
+  }
+  return page;
 }
 
 const MAX_LIMIT = 1000;
 const MIN_LIMIT = 1;
 const DEFAULT_LIMIT = 100;
-
-function parseLimit(value: string): number {
-  const num = Number(value);
-  if (isNaN(num) || num < MIN_LIMIT || num > MAX_LIMIT) {
-    throw new Error(`Limit must be between ${MIN_LIMIT} and ${MAX_LIMIT}`);
-  }
-  return num;
-}
 
 const availableFieldsSet: ReadonlySet<string> = new Set(AVAILABLE_FIELDS);
 
@@ -324,99 +264,99 @@ function parseFields(value: string) {
   });
 }
 
-export const listCommand = defineCommand({
-  loader: async () => list,
-  parameters: {
-    positional: {
-      kind: "tuple",
-      parameters: [],
+const spec: ListCommandSpec<
+  DatasetResource,
+  ListDatasetsFlags,
+  typeof DEFAULT_DEPS
+> = {
+  noun: "dataset",
+  docs: { brief: "List datasets in Observe" },
+  columns: COLUMNS,
+  tableKeys: (flags: ListDatasetsFlags) => flags.fields ?? DEFAULT_FIELDS,
+  flags: {
+    match: {
+      kind: "parsed",
+      parse: String,
+      brief: "Filter datasets by name substring (case-insensitive)",
+      optional: true,
     },
-    flags: {
-      match: {
-        kind: "parsed",
-        parse: String,
-        brief: "Filter datasets by name substring (case-insensitive)",
-        optional: true,
-      },
-      label: {
-        kind: "parsed",
-        parse: String,
-        brief: "Deprecated alias for --match",
-        optional: true,
-        hidden: true,
-      },
-      filter: {
-        kind: "parsed",
-        parse: String,
-        brief: "Filter datasets with a CEL expression",
-        optional: true,
-      },
-      query: {
-        kind: "parsed",
-        parse: String,
-        brief:
-          "Search datasets by relevance (semantic search; ignores --sort, combinable with --filter)",
-        optional: true,
-      },
-      correlationTagKey: {
-        kind: "parsed",
-        parse: String,
-        brief:
-          "Filter datasets by correlation tag key (must be paired with --correlation-tag-value)",
-        optional: true,
-      },
-      correlationTagValue: {
-        kind: "parsed",
-        parse: String,
-        brief:
-          "Filter datasets by correlation tag value (requires --correlation-tag-key)",
-        optional: true,
-      },
-      limit: {
-        kind: "parsed",
-        parse: parseLimit,
-        brief: `Maximum number of datasets to return (${MIN_LIMIT}-${MAX_LIMIT}, fetched ${SERVER_PAGE_SIZE} per request)`,
-        default: String(DEFAULT_LIMIT),
-      },
-      offset: {
-        kind: "parsed",
-        parse: parseNonNegativeInt,
-        brief: "Offset for pagination (skip this many results)",
-        optional: true,
-      },
-      sort: {
-        kind: "enum",
-        values: ["label", "id", "kind", "updatedAt"],
-        brief: "Sort results by field",
-        optional: true,
-      },
-      format: {
-        kind: "enum",
-        values: ["json", "csv"],
-        brief: "Output format (json, csv)",
-        optional: true,
-      },
-      json: {
-        kind: "boolean",
-        brief: "Output as JSON (shorthand for --format=json)",
-        optional: true,
-      },
-      fields: {
-        kind: "parsed",
-        parse: parseFields,
-        brief: `Comma-separated list of fields to display (${AVAILABLE_FIELDS.join(", ")})`,
-        optional: true,
-      },
+    label: {
+      kind: "parsed",
+      parse: String,
+      brief: "Deprecated alias for --match",
+      optional: true,
+      hidden: true,
     },
-    aliases: {
-      m: "match",
-      f: "filter",
-      q: "query",
-      l: "limit",
-      s: "sort",
+    filter: {
+      kind: "parsed",
+      parse: String,
+      brief: "Filter datasets with a CEL expression",
+      optional: true,
+    },
+    query: {
+      kind: "parsed",
+      parse: String,
+      brief:
+        "Search datasets by relevance (semantic search; ignores --sort, combinable with --filter)",
+      optional: true,
+    },
+    correlationTagKey: {
+      kind: "parsed",
+      parse: String,
+      brief:
+        "Filter datasets by correlation tag key (must be paired with --correlation-tag-value)",
+      optional: true,
+    },
+    correlationTagValue: {
+      kind: "parsed",
+      parse: String,
+      brief:
+        "Filter datasets by correlation tag value (requires --correlation-tag-key)",
+      optional: true,
+    },
+    sort: {
+      kind: "enum",
+      values: ["label", "id", "kind", "updatedAt"],
+      brief: "Sort results by field",
+      optional: true,
+    },
+    fields: {
+      kind: "parsed",
+      parse: parseFields,
+      brief: `Comma-separated list of fields to display (${AVAILABLE_FIELDS.join(", ")})`,
+      optional: true,
     },
   },
-  docs: {
-    brief: "List datasets in Observe",
+  aliases: {
+    m: "match",
+    f: "filter",
+    q: "query",
+    s: "sort",
   },
-});
+  validate: validateDatasetFlags,
+  exampleRow: {
+    id: "41000001",
+    label: "Logs/Application",
+    description: "Application logs",
+    icon: "",
+    kind: "Event",
+    primaryKey: [],
+    correlationTags: [],
+    isView: false,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-02T00:00:00Z",
+  } as unknown as DatasetResource,
+  paginate: "offset",
+  defaultLimit: DEFAULT_LIMIT,
+  maxLimit: MAX_LIMIT,
+  // Kept: `--limit 1.5` was never rejected locally.
+  allowFractionalLimit: true,
+  limitBrief: `Maximum number of datasets to return (${MIN_LIMIT}-${MAX_LIMIT}, fetched ${SERVER_PAGE_SIZE} per request)`,
+  sort: { keys: ["label", "id", "kind", "updatedAt"], uniqueKey: "id" },
+  deps: DEFAULT_DEPS,
+  fetchPage,
+};
+
+export const list = createListRunner(spec);
+
+export const listCommand = defineListCommand(spec);

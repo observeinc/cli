@@ -14,6 +14,16 @@ output. Before changing code, classify the change and complete its touch set.
 | `rename`               | Command, group, or flag renamed.                              | Update the new implementation and complete the rename/delete sweep, preserving a hidden alias until usage dies off.                  |
 | `delete`               | Command or group removed.                                     | Remove its implementation and complete the rename/delete sweep.                                                                      |
 
+## Changing a list command
+
+A `list` command is built on the list kit (`src/lib/list-command.ts`). Change it
+through its spec (columns, flags, `fetchPage`, hooks), not with a parallel
+output path. Its output is relied on by scripts: json fields and order, csv, flags,
+messages and exit codes only change deliberately, and a change that does is
+`breaking`. Update its `FIXTURES` entry in `src/commands/list-commands.test.ts`
+with it. A route that cannot use the kit goes in `EXEMPT_LIST_ROUTES` in the
+same file, with the reason.
+
 ## Experimental replacement of GA behavior
 
 Route-level `experimental: true` does not cover a behavior change inside a GA
@@ -65,3 +75,8 @@ old name:
    table.
 6. Unit tests under `src/commands/<resource>/`.
 7. Integration tests under `integration/`.
+8. For a list command, its `FIXTURES` entry (or its `EXEMPT_LIST_ROUTES`
+   entry) in `src/commands/list-commands.test.ts`.
+
+Verify with `bun test src scripts`, `bun run typecheck`, `bun run lint` and
+`bun run format`.

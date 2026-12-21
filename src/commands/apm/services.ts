@@ -1,23 +1,21 @@
-import { defineCommand } from "../../lib/stricli-wrappers";
 import chalk from "chalk";
-import type { LocalContext } from "../../context";
 import { listApmServices } from "../../rest/apm/list-apm-services";
 import {
   type ApmService,
+  type ApmServicesListResponse,
   ListApmServicesOrderByParameter,
 } from "../../rest/generated";
 import { loadConfig } from "../../lib/config";
-import { formatApiError } from "../../lib/format-error";
-import { muteStatusWriter } from "../../lib/writer";
-import { parseNonNegativeInt } from "../../lib/parsers";
 import {
-  formatTable,
-  createColumnHelper,
-  type ColumnDef,
-} from "../../lib/formatters/table";
+  createListRunner,
+  defineListCommand,
+  type ColumnSpec,
+  type ListCommandSpec,
+  type ListKitFlags,
+  type ListPage,
+} from "../../lib/list-command";
 import { resolveWindow, timeWindowFlags } from "../../lib/time-window";
 import {
-  type OutputFormat,
   formatLatency,
   formatRate,
   formatWindow,
@@ -48,7 +46,7 @@ const DEFAULT_FIELDS: FieldName[] = [
   "durationP95Seconds",
 ];
 
-interface ListApmServicesFlags {
+interface ListApmServicesFlags extends ListKitFlags {
   serviceName?: string;
   environment?: string;
   serviceNamespace?: string;
@@ -56,12 +54,8 @@ interface ListApmServicesFlags {
   end?: string;
   interval?: string;
   expand?: boolean;
-  limit?: number;
-  offset?: number;
   sort?: ListApmServicesOrderByParameter;
   fields?: FieldName[];
-  format?: OutputFormat;
-  json?: boolean;
 }
 
 export interface ListApmServicesDeps {
@@ -69,99 +63,95 @@ export interface ListApmServicesDeps {
   listApmServices?: typeof listApmServices;
 }
 
-const col = createColumnHelper<ApmService>();
-
-const FIELD_COLUMNS = {
-  serviceName: col.accessor((row) => row.serviceName, { header: "SERVICE" }),
-  environment: col.accessor((row) => row.environment, {
+/**
+ * One column per `--fields` name, in `AVAILABLE_FIELDS` order. Json prints the
+ * whole response and csv the services as returned, so the columns decide the
+ * table and the header of an empty csv result.
+ */
+const COLUMNS: ColumnSpec<ApmService>[] = [
+  { key: "serviceName", header: "SERVICE", value: (row) => row.serviceName },
+  {
+    key: "environment",
     header: "ENVIRONMENT",
-  }),
-  serviceNamespace: col.accessor((row) => row.serviceNamespace ?? "-", {
+    value: (row) => row.environment,
+  },
+  {
+    key: "serviceNamespace",
     header: "NAMESPACE",
-  }),
-  type: col.accessor((row) => row.type ?? "-", { header: "TYPE" }),
-  language: col.accessor((row) => row.language ?? "-", { header: "LANGUAGE" }),
-  invocationRatePerSecond: col.accessor(
-    (row) => row.redMetrics.invocationRatePerSecond,
-    {
-      header: "INV/S",
-      format: formatRate,
-    },
-  ),
-  errorRatePerSecond: col.accessor((row) => row.redMetrics.errorRatePerSecond, {
+    value: (row) => row.serviceNamespace,
+    table: { value: (row) => row.serviceNamespace ?? "-" },
+  },
+  {
+    key: "type",
+    header: "TYPE",
+    value: (row) => row.type,
+    table: { value: (row) => row.type ?? "-" },
+  },
+  {
+    key: "language",
+    header: "LANGUAGE",
+    value: (row) => row.language,
+    table: { value: (row) => row.language ?? "-" },
+  },
+  {
+    key: "invocationRatePerSecond",
+    header: "INV/S",
+    value: (row) => row.redMetrics.invocationRatePerSecond,
+    table: { format: formatRate },
+  },
+  {
+    key: "errorRatePerSecond",
     header: "ERR/S",
-    format: formatRate,
-  }),
-  durationP95Seconds: col.accessor((row) => row.redMetrics.durationP95Seconds, {
+    value: (row) => row.redMetrics.errorRatePerSecond,
+    table: { format: formatRate },
+  },
+  {
+    key: "durationP95Seconds",
     header: "P95(S)",
-    format: formatLatency,
-  }),
-} satisfies Record<FieldName, ColumnDef<ApmService>>;
+    value: (row) => row.redMetrics.durationP95Seconds,
+    table: { format: formatLatency },
+  },
+];
 
-export async function services(
-  this: LocalContext,
+const DEFAULT_DEPS = { loadConfig, listApmServices };
+
+async function fetchPage(
+  query: { announce: () => void },
   flags: ListApmServicesFlags,
-  deps: ListApmServicesDeps = {},
-): Promise<void> {
-  const {
-    loadConfig: loadConfigImpl = loadConfig,
-    listApmServices: listApmServicesImpl = listApmServices,
-  } = deps;
-  const { process, writer: _writer } = this;
+  deps: typeof DEFAULT_DEPS,
+): Promise<ListPage<ApmService, ApmServicesListResponse>> {
+  const config = deps.loadConfig();
+  query.announce();
 
-  const format = flags.json ? ("json" as const) : flags.format;
-  const writer = muteStatusWriter(_writer, {
-    muted: format === "json",
+  const { startTime, endTime } = resolveWindow(flags);
+
+  // The raw flags go out as given, so an omitted --limit or --offset stays
+  // omitted on the wire and the server applies its own defaults.
+  const response = await deps.listApmServices({
+    config,
+    serviceName: flags.serviceName,
+    environment: flags.environment,
+    serviceNamespace: flags.serviceNamespace,
+    startTime,
+    endTime,
+    expand: flags.expand,
+    limit: flags.limit,
+    offset: flags.offset,
+    orderBy: flags.sort,
   });
 
-  try {
-    const config = loadConfigImpl();
-
-    writer.info("Listing APM services...");
-
-    const { startTime, endTime } = resolveWindow(flags);
-
-    const response = await listApmServicesImpl({
-      config,
-      serviceName: flags.serviceName,
-      environment: flags.environment,
-      serviceNamespace: flags.serviceNamespace,
-      startTime,
-      endTime,
-      expand: flags.expand,
-      limit: flags.limit,
-      offset: flags.offset,
-      orderBy: flags.sort,
-    });
-
-    const rows = response.services;
-
-    if (format === "json") {
-      writer.write(JSON.stringify(response, null, 2));
-      return;
-    }
-
-    if (rows.length === 0) {
-      writer.warn("No APM services found.");
-      return;
-    }
-
-    writer.write(
-      chalk.green(`Found ${rows.length} service(s)`) +
-        chalk.dim(` — ${formatWindow(response.interval)}`) +
-        "\n",
-    );
-
-    const fieldNames = flags.fields ?? DEFAULT_FIELDS;
-    const columns = fieldNames.map((field) => FIELD_COLUMNS[field]);
-    writer.write(formatTable(rows, columns));
-
-    const hint = paginationHint(response.meta, rows.length);
-    if (hint) writer.info(`\n${hint}`);
-  } catch (error) {
-    writer.error(`Error: ${await formatApiError(error)}`);
-    process.exitCode = 1;
-  }
+  const rows = response.services;
+  const { meta } = response;
+  return {
+    rows,
+    total: meta.totalCount >= 0 ? meta.totalCount : undefined,
+    // The hint follows the server's effective page size, which reflects any
+    // clamping, not the size that was asked for.
+    nextOffset: paginationHint(meta, rows.length)
+      ? meta.offset + meta.limit
+      : null,
+    envelope: response,
+  };
 }
 
 function parseFields(value: string): FieldName[] {
@@ -178,79 +168,13 @@ function parseFields(value: string): FieldName[] {
 
 const SORT_VALUES = Object.values(ListApmServicesOrderByParameter);
 
-export const servicesCommand = defineCommand({
-  loader: async () => services,
-  parameters: {
-    positional: { kind: "tuple", parameters: [] },
-    flags: {
-      serviceName: {
-        kind: "parsed",
-        parse: String,
-        brief: "Filter to an exact service.name",
-        optional: true,
-      },
-      environment: {
-        kind: "parsed",
-        parse: String,
-        brief:
-          "Filter to an exact deployment.environment.name (no prefix matching)",
-        optional: true,
-      },
-      serviceNamespace: {
-        kind: "parsed",
-        parse: String,
-        brief: "Filter to an exact service.namespace",
-        optional: true,
-      },
-      ...timeWindowFlags,
-      expand: {
-        kind: "boolean",
-        brief:
-          "Include a per-bucket redMetrics.series[] in each row (caps limit at 100)",
-        optional: true,
-      },
-      limit: {
-        kind: "parsed",
-        parse: parseApmLimit,
-        brief: "Maximum number of services to return (1-100000)",
-        optional: true,
-      },
-      offset: {
-        kind: "parsed",
-        parse: parseNonNegativeInt,
-        brief: "Offset for pagination (skip this many results)",
-        optional: true,
-      },
-      sort: {
-        kind: "enum",
-        values: SORT_VALUES,
-        brief:
-          "Sort field; prefix with - for descending, e.g. --sort=-durationP95Seconds",
-        optional: true,
-      },
-      fields: {
-        kind: "parsed",
-        parse: parseFields,
-        brief: `Comma-separated list of fields: ${AVAILABLE_FIELDS.join(", ")}`,
-        optional: true,
-      },
-      format: {
-        kind: "enum",
-        values: ["json"],
-        brief: "Output format (json)",
-        optional: true,
-      },
-      json: {
-        kind: "boolean",
-        brief: "Output as JSON (shorthand for --format=json)",
-        optional: true,
-      },
-    },
-    aliases: {
-      s: "sort",
-      l: "limit",
-    },
-  },
+const spec: ListCommandSpec<
+  ApmService,
+  ListApmServicesFlags,
+  typeof DEFAULT_DEPS,
+  ApmServicesListResponse
+> = {
+  noun: "APM service",
   docs: {
     brief: "List APM services with RED metrics",
     fullDescription: [
@@ -264,4 +188,94 @@ export const servicesCommand = defineCommand({
       "(ISO 8601) for an absolute one.",
     ].join("\n"),
   },
-});
+  columns: COLUMNS,
+  tableKeys: (flags) => flags.fields ?? DEFAULT_FIELDS,
+  flags: {
+    serviceName: {
+      kind: "parsed",
+      parse: String,
+      brief: "Filter to an exact service.name",
+      optional: true,
+    },
+    environment: {
+      kind: "parsed",
+      parse: String,
+      brief:
+        "Filter to an exact deployment.environment.name (no prefix matching)",
+      optional: true,
+    },
+    serviceNamespace: {
+      kind: "parsed",
+      parse: String,
+      brief: "Filter to an exact service.namespace",
+      optional: true,
+    },
+    ...timeWindowFlags,
+    expand: {
+      kind: "boolean",
+      brief:
+        "Include a per-bucket redMetrics.series[] in each row (caps limit at 100)",
+      optional: true,
+    },
+    sort: {
+      kind: "enum",
+      values: SORT_VALUES,
+      brief:
+        "Sort field; prefix with - for descending, e.g. --sort=-durationP95Seconds",
+      optional: true,
+    },
+    fields: {
+      kind: "parsed",
+      parse: parseFields,
+      brief: `Comma-separated list of fields: ${AVAILABLE_FIELDS.join(", ")}`,
+      optional: true,
+    },
+  },
+  aliases: { s: "sort" },
+  exampleRow: {
+    serviceName: "checkout",
+    environment: "prod",
+    serviceNamespace: null,
+    type: null,
+    language: null,
+    redMetrics: {
+      interval: {
+        startTime: "2026-07-03T00:00:00.000Z",
+        endTime: "2026-07-03T01:00:00.000Z",
+      },
+      invocationRatePerSecond: 12.5,
+      errorRatePerSecond: 0.1,
+      durationP95Seconds: 0.234,
+    },
+    related: { correlationTags: {}, metrics: [] },
+  },
+  // `--limit` has no default: an omitted one is left to the server. The kit's
+  // default is never used, because every page sets `nextOffset` itself.
+  paginate: () => "offset",
+  defaultLimit: 100000,
+  parseLimit: parseApmLimit,
+  limitBrief: "Maximum number of services to return (1-100000)",
+  status: "Listing APM services...",
+  // Json is the whole response, also when it has no services.
+  json: ({ page }) => page.envelope,
+  summary: ({ rows, page }) =>
+    chalk.green(`Found ${rows.length} service(s)`) +
+    chalk.dim(
+      page.envelope ? ` — ${formatWindow(page.envelope.interval)}` : "",
+    ) +
+    "\n",
+  exampleEnvelope: (rows) => ({
+    interval: {
+      startTime: "2026-07-03T00:00:00.000Z",
+      endTime: "2026-07-03T01:00:00.000Z",
+    },
+    services: rows,
+    meta: { totalCount: rows.length, limit: 100, offset: 0 },
+  }),
+  deps: DEFAULT_DEPS,
+  fetchPage,
+};
+
+export const services = createListRunner(spec);
+
+export const servicesCommand = defineListCommand(spec);
