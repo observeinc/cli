@@ -41,7 +41,17 @@ export async function update(
     const raw = readFileImpl(resolve(flags.file));
     // The file goes whole: the server ignores read-only fields, and a masked
     // header value keeps the value stored for that header.
-    const body = parseJsonFile<Record<string, unknown>>(raw, "--file");
+    const parsed = parseJsonFile<unknown>(raw, "--file");
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      writer.error("--file must contain a JSON object describing an action.");
+      process.exitCode = 1;
+      return;
+    }
+    const body = parsed as Record<string, unknown>;
 
     writer.info("Updating monitor action...");
 

@@ -195,6 +195,17 @@ describe("monitor action create", () => {
     expect(createFn).not.toHaveBeenCalled();
   });
 
+  test("rejects a file that is not a JSON object", async () => {
+    for (const content of ["null", "[]", '"text"', "7"]) {
+      file = content;
+      const { context, stderr, getExitCode } = createMockContext();
+      await create.call(context, { file: "a.json" }, deps);
+      expect(getExitCode()).toBe(1);
+      expect(stderr.join("")).toContain("--file must contain a JSON object");
+    }
+    expect(createFn).not.toHaveBeenCalled();
+  });
+
   test("refuses a masked header and names its path", async () => {
     file = JSON.stringify({
       name: "x",
@@ -241,6 +252,19 @@ describe("monitor action update", () => {
     await update.call(context, { file: "p.json" }, "77", deps);
     expect(updateFn.mock.calls[0]![0]).toMatchObject({ id: "77", body: patch });
     expect(stdout.join("")).toContain("updated");
+  });
+
+  test("rejects a file that is not a JSON object", async () => {
+    for (const content of ["null", "[]", '"text"', "7"]) {
+      const { context, stderr, getExitCode } = createMockContext();
+      await update.call(context, { file: "p.json" }, "77", {
+        ...deps,
+        readFile: () => content,
+      });
+      expect(getExitCode()).toBe(1);
+      expect(stderr.join("")).toContain("--file must contain a JSON object");
+    }
+    expect(updateFn).not.toHaveBeenCalled();
   });
 
   test("--json prints the updated action", async () => {

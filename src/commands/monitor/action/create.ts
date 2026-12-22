@@ -38,8 +38,18 @@ export async function create(
     const config = loadConfigImpl();
 
     const raw = readFileImpl(resolve(flags.file));
-    const body = parseJsonFile<Record<string, unknown>>(raw, "--file");
+    const parsed = parseJsonFile<unknown>(raw, "--file");
 
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      writer.error("--file must contain a JSON object describing an action.");
+      process.exitCode = 1;
+      return;
+    }
+    const body = parsed as Record<string, unknown>;
     if (!body.name || typeof body.name !== "string") {
       writer.error('--file must contain a "name" field (string).');
       process.exitCode = 1;
