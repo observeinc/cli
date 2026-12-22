@@ -208,6 +208,44 @@ describe("user create", () => {
     expect(stderr).toContain("HTTP 400");
   });
 
+  test.each([
+    [
+      409,
+      "user_already_exists",
+      "user 41000001 already has a pending invitation for this email; resend it with POST /v1/users/41000001/resend-invitation",
+    ],
+    [
+      500,
+      "internal",
+      "the user 41000001 was invited, but the invite email could not be queued; resend the invitation with POST /v1/users/41000001/resend-invitation",
+    ],
+  ])(
+    "an HTTP %d that names the resend path suggests the CLI command",
+    async (status, type, message) => {
+      createUserMock.mockImplementationOnce(() =>
+        Promise.reject(apiError(status, type, message)),
+      );
+      const { stderr, exitCode } = await runCreate(inviteFlags);
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain("observe user resend-invitation 41000001");
+    },
+  );
+
+  test("an existing-user conflict without a pending invitation suggests no resend", async () => {
+    createUserMock.mockImplementationOnce(() =>
+      Promise.reject(
+        apiError(
+          409,
+          "user_already_exists",
+          "a user with this email already exists",
+        ),
+      ),
+    );
+    const { stderr, exitCode } = await runCreate(inviteFlags);
+    expect(exitCode).toBe(1);
+    expect(stderr).not.toContain("resend-invitation");
+  });
+
   test("--json keeps stdout empty on an API error", async () => {
     createUserMock.mockImplementationOnce(() => Promise.reject(apiError(400)));
     const { stdout, stderr, exitCode } = await runCreate({
