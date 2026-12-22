@@ -2,13 +2,11 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { createUser } from "../../rest/user/create-user";
 import {
-  ResponseError,
-  type User,
-  UsersKind,
   UsersSignInMethod,
   UsersSsoMethod,
   UsersStatus,
 } from "../../rest/generated";
+import { apiError, configStub, userStub } from "./test-fixtures";
 import {
   buildCreateUserBody,
   classifyCreateOutcome,
@@ -18,22 +16,8 @@ import {
 
 suppressAnsiColor();
 
-const userStub: User = {
-  id: "42",
-  kind: UsersKind.User,
-  email: "ada@example.com",
-  label: "Ada Lovelace",
-  status: UsersStatus.Created,
-  expiresAt: null,
-  createdAt: "2026-10-01T00:00:00Z",
-  updatedAt: "2026-10-01T00:00:00Z",
-};
-
-const config = {
-  customerId: "123",
-  token: "tok",
-  domain: "observeinc.com",
-};
+const user = userStub({ status: UsersStatus.Created });
+const config = configStub;
 
 const loadConfigMock = mock(() => config);
 const createUserMock = mock<typeof createUser>();
@@ -68,15 +52,6 @@ async function runCreate(
     stderr: mockContext.stderr.join(""),
     exitCode: mockContext.getExitCode(),
   };
-}
-
-function apiError() {
-  return new ResponseError(
-    new Response(JSON.stringify({ type: "invalid", message: "bad" }), {
-      status: 400,
-      headers: { "content-type": "application/json" },
-    }),
-  );
 }
 
 describe("buildCreateUserBody", () => {
@@ -149,7 +124,7 @@ describe("user create", () => {
   // Reset (not just clear) so a queued mockImplementationOnce never leaks across tests.
   beforeEach(() => {
     createUserMock.mockReset();
-    createUserMock.mockImplementation(() => Promise.resolve(userStub));
+    createUserMock.mockImplementation(() => Promise.resolve(user));
     loadConfigMock.mockReset();
     loadConfigMock.mockImplementation(() => config);
   });
@@ -161,14 +136,14 @@ describe("user create", () => {
       ...inviteFlags,
       signInMethod: UsersSignInMethod.Password,
     });
-    expect(stdout).toContain(userStub.id);
+    expect(stdout).toContain(user.id);
   });
 
   test("sends the SSO body to the API and prints the user id", async () => {
     const { stdout, exitCode } = await runCreate(ssoFlags);
     expect(exitCode).toBeUndefined();
     expect(createUserMock.mock.calls[0]![0].body).toStrictEqual(ssoFlags);
-    expect(stdout).toContain(userStub.id);
+    expect(stdout).toContain(user.id);
   });
 
   test("renders distinct output for invited and created outcomes", async () => {
@@ -181,7 +156,7 @@ describe("user create", () => {
   test("an invite is still reported as an invite when the user comes back Active", async () => {
     const { stdout: inviteOut } = await runCreate(inviteFlags);
     createUserMock.mockImplementationOnce(() =>
-      Promise.resolve({ ...userStub, status: UsersStatus.Active }),
+      Promise.resolve({ ...user, status: UsersStatus.Active }),
     );
     const { stdout: activeOut } = await runCreate(inviteFlags);
     // Output follows the requested sign-in method, not the returned status; compare outputs rather than pin wording.
@@ -190,15 +165,15 @@ describe("user create", () => {
 
   test("falls back to the label when the user has no email", async () => {
     createUserMock.mockImplementationOnce(() =>
-      Promise.resolve({ ...userStub, email: null }),
+      Promise.resolve({ ...user, email: null }),
     );
     const { stdout } = await runCreate(inviteFlags);
-    expect(stdout).toContain(userStub.label);
+    expect(stdout).toContain(user.label);
   });
 
   test("--json prints only the user as JSON", async () => {
     const { stdout } = await runCreate({ ...inviteFlags, json: true });
-    expect(JSON.parse(stdout)).toEqual(userStub);
+    expect(JSON.parse(stdout)).toEqual(user);
   });
 
   test("a validation error sets the exit code without calling the API", async () => {
@@ -226,7 +201,7 @@ describe("user create", () => {
   });
 
   test("an API error sets the exit code", async () => {
-    createUserMock.mockImplementationOnce(() => Promise.reject(apiError()));
+    createUserMock.mockImplementationOnce(() => Promise.reject(apiError(400)));
     const { stderr, exitCode } = await runCreate(inviteFlags);
     expect(createUserMock).toHaveBeenCalledTimes(1);
     expect(exitCode).toBe(1);
@@ -234,7 +209,7 @@ describe("user create", () => {
   });
 
   test("--json keeps stdout empty on an API error", async () => {
-    createUserMock.mockImplementationOnce(() => Promise.reject(apiError()));
+    createUserMock.mockImplementationOnce(() => Promise.reject(apiError(400)));
     const { stdout, stderr, exitCode } = await runCreate({
       ...inviteFlags,
       json: true,

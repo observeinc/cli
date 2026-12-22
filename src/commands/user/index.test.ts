@@ -19,25 +19,21 @@ describe("user routes", () => {
     expect(isExperimental(updateCommand)).toBe(true);
   });
 
-  test("the loaded create command refuses to run without the env var", async () => {
-    Reflect.deleteProperty(process.env, EXPERIMENTAL_ENV_VAR);
-    const action = await createCommand.loader();
-    if (typeof action !== "function") throw new Error("expected a function");
-    const { context, stderr, getExitCode } = createMockContext();
-    await action.call(context, { email: "a@b.co", label: "Abc" });
-    expect(getExitCode()).toBe(1);
-    // The env var name is the contract users must act on; the surrounding sentence is not asserted.
-    expect(stderr.join("")).toContain(EXPERIMENTAL_ENV_VAR);
-  });
-
-  test("the loaded update command refuses to run without the env var", async () => {
-    Reflect.deleteProperty(process.env, EXPERIMENTAL_ENV_VAR);
-    const action = await updateCommand.loader();
-    if (typeof action !== "function") throw new Error("expected a function");
-    const { context, stderr, getExitCode } = createMockContext();
-    await action.call(context, { label: "Abc" }, "42");
-    expect(getExitCode()).toBe(1);
-    // The env var name is the contract users must act on; the surrounding sentence is not asserted.
-    expect(stderr.join("")).toContain(EXPERIMENTAL_ENV_VAR);
-  });
+  test.each([
+    ["create", createCommand, [{ email: "a@b.co", label: "Abc" }]],
+    ["update", updateCommand, [{ label: "Abc" }, "42"]],
+  ] as const)(
+    "the loaded %s command refuses to run without the env var",
+    async (_name, command, args) => {
+      Reflect.deleteProperty(process.env, EXPERIMENTAL_ENV_VAR);
+      const action = await command.loader();
+      if (typeof action !== "function") throw new Error("expected a function");
+      const { context, stderr, getExitCode } = createMockContext();
+      // The two commands take different arguments, so apply each row's tuple.
+      await Reflect.apply(action, context, args);
+      expect(getExitCode()).toBe(1);
+      // The env var name is the contract users must act on; the surrounding sentence is not asserted.
+      expect(stderr.join("")).toContain(EXPERIMENTAL_ENV_VAR);
+    },
+  );
 });

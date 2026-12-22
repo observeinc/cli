@@ -10,6 +10,7 @@ import {
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
 import { muteStatusWriter } from "../../lib/writer";
+import { formatUserSummary } from "./shared";
 
 interface UpdateUserFlags {
   label?: string;
@@ -102,11 +103,7 @@ export async function update(
       writer.write(JSON.stringify(user, null, 2));
       return;
     }
-    // The API returns `email: null` for accounts that have none; fall back to the label.
-    writer.write(
-      chalk.green("Updated user ") +
-        `${chalk.bold(user.email ?? user.label)} (id ${user.id})`,
-    );
+    writer.write(chalk.green("Updated user ") + formatUserSummary(user));
   } catch (error) {
     if (error instanceof ResponseError && error.response.status === 404) {
       writer.error(`User not found: ${id}`);
