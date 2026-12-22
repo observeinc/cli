@@ -56,7 +56,7 @@ src/
 │   ├── storage-integration/ # Storage integration commands: list, view (experimental: gated + hidden)
 │   ├── tag/            # Tag commands (list); also aliased as `tag-key` (hidden)
 │   ├── tag-value/      # Tag value commands (list)
-│   ├── user/           # User commands: create, update (experimental: gated + hidden)
+│   ├── user/           # User commands: create, update, resend-invitation (experimental: gated + hidden)
 │   ├── query.ts        # OPAL query execution
 │   └── help.ts         # Help command
 ├── gql/                # GraphQL layer
