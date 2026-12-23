@@ -298,8 +298,9 @@ observe monitor action list --type Webhook --sort -updatedAt
 observe monitor action view 7001 --json > action.json
 ```
 
-Takes an action ID. Flags: `--format json|csv`, `--json`. Header values stored
-with redact print as `***REDACTED***`.
+Takes an action ID. Flags: `--format json|csv`, `--json`. Webhook header values
+the server masks print as `***REDACTED***`: those stored with redact set, and
+those where redact was omitted, unless the header name is safe-listed.
 
 ### monitor action create
 

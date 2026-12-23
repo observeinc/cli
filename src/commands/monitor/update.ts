@@ -21,6 +21,10 @@ const LEGACY_PATCH_KEYS = [
   "disabled",
 ] as const;
 
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 interface UpdateMonitorFlags {
   file: string;
   json?: boolean;
@@ -65,7 +69,12 @@ export async function update(
     writer.info("Updating monitor...");
 
     const raw = readFileImpl(resolve(flags.file));
-    const parsed = parseJsonFile<Record<string, unknown>>(raw, "--file");
+    const parsed = parseJsonFile<unknown>(raw, "--file");
+    if (!isJsonObject(parsed)) {
+      writer.error("--file must contain a JSON object.");
+      process.exitCode = 1;
+      return;
+    }
 
     // The legacy endpoint would store a mask literally; only the versioned
     // one keeps the stored value behind it.

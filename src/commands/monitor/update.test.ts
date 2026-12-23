@@ -353,3 +353,33 @@ describe("monitor update — error handling", () => {
     expect(stderr.join("")).toContain("Error");
   });
 });
+
+describe("monitor update — --file shape", () => {
+  beforeEach(() => {
+    updateMonitorFn.mockClear();
+    getMonitorFn.mockClear();
+  });
+
+  for (const [label, content] of [
+    ["an array", "[]"],
+    ["an array of objects", '[{"name":"x"}]'],
+    ["null", "null"],
+    ["a string", '"abc"'],
+    ["a number", "5"],
+    ["a boolean", "true"],
+  ] as const) {
+    test(`${label} exits with code 1 and does not call updateMonitor`, async () => {
+      readFileFn.mockImplementationOnce(() => content);
+      const { context, stderr, getExitCode } = createMockContext();
+      await update.call(
+        context,
+        { file: "/monitor.json" },
+        TEST_MONITOR_ID,
+        deps,
+      );
+      expect(getExitCode()).toBe(1);
+      expect(stderr.join("")).toContain("--file must contain a JSON object");
+      expect(updateMonitorFn).not.toHaveBeenCalled();
+    });
+  }
+});

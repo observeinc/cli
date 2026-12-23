@@ -204,7 +204,7 @@ export const viewCommand = defineCommand({
       "`definition` and `actionRules`. `--json` prints the body as received and",
       "can be edited and passed to `monitor update --file`.",
       "",
-      "Secret values, such as webhook headers marked redact, print as",
+      "Secret values, such as webhook header values the server masks, print as",
       "***REDACTED***. Send them back unchanged on update to keep the stored",
       "value.",
     ].join("\n"),

@@ -110,7 +110,7 @@ export const viewCommand = defineCommand({
   docs: {
     brief: "View a shared monitor action",
     fullDescription: [
-      "View a shared action. Header values stored with redact print as",
+      "View a shared action. Webhook header values the server masks print as",
       "***REDACTED***. Send them back unchanged on `monitor action update` to",
       "keep the stored value.",
     ].join("\n"),
