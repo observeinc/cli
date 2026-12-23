@@ -35,6 +35,7 @@ Record these keys before making code changes:
 ## Reference map
 
 - [references/add-checklist.md](references/add-checklist.md) — implement and
-  register a new command through local verification.
+  register a new command through local verification, including the
+  output-format rule every non-interactive command follows.
 - [references/change-checklist.md](references/change-checklist.md) — classify
   a change and complete its touch set, including rename/delete sweeps.

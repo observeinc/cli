@@ -493,7 +493,10 @@ const tagColumns: ColumnDef<MetricTag>[] = [...]
 ### Output Formatting
 
 - Use `formatTable()` from `lib/formatters/table` for tabular output
-- Support `--format json|csv` flags for machine-readable output
+- Every non-interactive command supports `--format json|csv` and the `--json`
+  shorthand, including create, update, delete and status commands. See the
+  output-format rule in
+  `.agents/skills/cli-command-lifecycle/references/add-checklist.md`
 - Use `chalk` for colored terminal output
 
 ### Configuration

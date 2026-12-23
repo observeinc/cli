@@ -14,6 +14,14 @@ output. Before changing code, classify the change and complete its touch set.
 | `rename`               | Command, group, or flag renamed.                              | Update the new implementation and complete the rename/delete sweep, preserving a hidden alias until usage dies off.                  |
 | `delete`               | Command or group removed.                                     | Remove its implementation and complete the rename/delete sweep.                                                                      |
 
+## Output formats
+
+When a change touches a command's output or its output flags, the command must
+meet the [output-format rule](add-checklist.md#output-formats): add
+`--format json|csv` and `--json` if it lacks them, and test both
+`--format json` and `--format csv`. Changes that leave the output alone don't
+trigger this.
+
 ## Experimental replacement of GA behavior
 
 Route-level `experimental: true` does not cover a behavior change inside a GA
