@@ -405,12 +405,7 @@ describe("monitor action dependents", () => {
     };
     getFn.mockImplementationOnce(() => Promise.resolve(page));
     const csv = createMockContext();
-    await dependents.call(
-      csv.context,
-      { format: "csv", limit: 1 },
-      "77",
-      deps,
-    );
+    await dependents.call(csv.context, { format: "csv", limit: 1 }, "77", deps);
     expect(csv.stderr.join("")).toContain("Showing 1 of 40 dependents");
     expect(csv.stderr.join("")).toContain("--offset 1");
     expect(csv.stdout.join("")).not.toContain("Showing");

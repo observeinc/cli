@@ -21,9 +21,7 @@ const loadConfigFn = mock(
   }),
 );
 
-function monitorStub(
-  overrides: Record<string, unknown> = {},
-): MonitorResource {
+function monitorStub(overrides: Record<string, unknown> = {}): MonitorResource {
   return {
     id: TEST_MONITOR_ID,
     name: "Joe - Test Monitor",
