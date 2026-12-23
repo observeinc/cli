@@ -89,11 +89,14 @@ export OBSERVE_CLI_EXPERIMENTAL=1
 observe help            # experimental commands now appear, tagged [experimental]
 ```
 
-Monitor commands use the versioned monitor API only (`Observe-Api-Version:
-2026-10-06`); there is no legacy shape or fallback. On a tenant without it each
-command prints `The versioned monitor API is not enabled for this tenant.` They
-stay experimental until the versioned API is on for every tenant. Flags,
-example files and error cases are in [docs/monitor.md](docs/monitor.md).
+The monitor commands below use the versioned monitor API only
+(`Observe-Api-Version: 2026-10-06`, and `2026-08-04` for `monitor list`); there
+is no legacy shape or fallback. On a tenant without it, `list`, `view`,
+`create`, `update`, `delete`, `enable` and `disable` print `The versioned monitor
+API is not enabled for this tenant.`; `preview`, `unmute` and the `action`
+commands print the generic not-enabled message. They stay experimental until the
+versioned API is on for every tenant. Flags, example files and error cases are
+in [docs/monitor.md](docs/monitor.md). `monitor mute` is not experimental.
 
 | Command                             | Description                                                    |
 | ----------------------------------- | -------------------------------------------------------------- |

@@ -149,6 +149,13 @@ describe("monitor preview", () => {
     expect(out).not.toContain("alert(s)");
   });
 
+  test("--format csv sends the warnings to stderr, not stdout", async () => {
+    const { context, stdout, stderr } = createMockContext();
+    await preview.call(context, { file: "m.json", format: "csv" }, deps);
+    expect(stderr.join("")).toContain("PartialConstituentHistory: edited");
+    expect(stdout.join("")).not.toContain("PartialConstituentHistory");
+  });
+
   test("an invalid --source is rejected", () => {
     expect(() => parseSource("Bogus")).toThrow("Invalid source");
   });

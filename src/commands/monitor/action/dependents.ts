@@ -65,27 +65,33 @@ export async function dependents(
       writer.write(JSON.stringify(result, null, 2));
       return;
     }
+    const c = result.dependentCounts;
+    const notes: string[] = [];
+    if (c.restrictedMonitors > 0 || c.restrictedDatasets > 0) {
+      notes.push(
+        `${c.restrictedMonitors} monitor(s) and ${c.restrictedDatasets} dataset(s) are hidden from you.`,
+      );
+    }
+    if (result.datasetHealthDefault) {
+      notes.push(
+        "This is the account's default unhealthy-dataset notification.",
+      );
+    }
+
     if (format === "csv") {
       writer.write(renderAsCSV(result.dependents));
+      // The list is partial when dependents are hidden, and CSV has no field
+      // for that, so send the notes to stderr and keep stdout parseable.
+      for (const note of notes) process.stderr.write(`${note}\n`);
       return;
     }
 
-    const c = result.dependentCounts;
     writer.write(
       chalk.bold(
         `Action ${id}: ${c.monitors} monitor(s), ${c.datasets} dataset(s)`,
       ),
     );
-    if (c.restrictedMonitors > 0 || c.restrictedDatasets > 0) {
-      writer.warn(
-        `${c.restrictedMonitors} monitor(s) and ${c.restrictedDatasets} dataset(s) are hidden from you.`,
-      );
-    }
-    if (result.datasetHealthDefault) {
-      writer.warn(
-        "This is the account's default unhealthy-dataset notification.",
-      );
-    }
+    for (const note of notes) writer.warn(note);
     if (result.dependents.length > 0) {
       writer.write(formatTable(result.dependents, COLUMNS));
     }

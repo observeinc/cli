@@ -4,10 +4,11 @@ Reference for `observe monitor` and its subcommands. For the one-line summary of
 each command, see the README. Run `observe monitor <command> --help` for the
 same flags in your installed version.
 
-Every monitor command is **experimental**: hidden until
+Every command on this page is **experimental**: hidden until
 `OBSERVE_CLI_EXPERIMENTAL=1` is set, and its name, flags and output may change
 without notice. They stay experimental until the versioned monitor API is on
-for every tenant.
+for every tenant. The `monitor mute` commands are not covered here and are not
+experimental.
 
 Every command reads the profile set up by `observe auth login`. A failure in a
 command prints a line starting with `✗` to stderr and exits with code 1; most
@@ -40,15 +41,18 @@ does the same where it is offered.
 ### Versioned API only
 
 The monitor commands use the versioned monitor API (`Observe-Api-Version
-2026-10-06`) and nothing else. `monitor view --json` prints the native monitor
+2026-10-06`; `monitor list` sends `2026-08-04`, the version that returns its
+envelope) and nothing else. `monitor view --json` prints the native monitor
 (`name`, `ruleKind`, `lookbackSeconds`, `inputQuery`, `rules`, `scheduling`,
 `sharedActions`, `inlineActions` and so on), and `create` and `update` read the
 same shape. There is no legacy shape: a file with `definition` or `actionRules`
 is sent as it is and the server rejects it.
 
 A tenant without the versioned API gets `The versioned monitor API is not
-enabled for this tenant.` from every monitor command, and nothing falls back to
-another API.
+enabled for this tenant.` from `list`, `view`, `create`, `update`, `delete`,
+`enable` and `disable`, and nothing falls back to another API. `preview`,
+`unmute` and the `action` commands sit behind their own gates and print the
+generic not-enabled message in the table above.
 
 Secret values such as webhook headers print as `***REDACTED***`. Send a mask
 back unchanged on `update` to keep the stored value. `create` refuses a file

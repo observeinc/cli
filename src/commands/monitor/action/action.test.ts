@@ -150,6 +150,17 @@ describe("monitor action view", () => {
     expect(stdout.join("")).toContain("***REDACTED***");
   });
 
+  test("--format csv sends the partial-list notes to stderr", async () => {
+    const { context, stdout, stderr } = createMockContext();
+    await dependents.call(context, { format: "csv" }, "77", deps);
+    expect(stdout.join("")).toContain("cpu high");
+    expect(stdout.join("")).not.toContain("hidden from you");
+    expect(stderr.join("")).toContain(
+      "2 monitor(s) and 0 dataset(s) are hidden",
+    );
+    expect(stderr.join("")).toContain("default unhealthy-dataset");
+  });
+
   test("a closed gate prints the not-enabled message", async () => {
     getFn.mockImplementationOnce(() => Promise.reject(gateClosed()));
     const { context, stderr, getExitCode } = createMockContext();

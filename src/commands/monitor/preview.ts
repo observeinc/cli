@@ -122,6 +122,11 @@ export async function preview(
     }
     if (format === "csv") {
       writer.write(renderAsCSV(result.alerts));
+      // CSV has no field for a warning, so send it to stderr and keep stdout
+      // parseable.
+      for (const warning of result.warnings) {
+        process.stderr.write(`${warning.code}: ${warning.message}\n`);
+      }
       return;
     }
 
