@@ -159,6 +159,12 @@ The file is a JSON merge patch: omitted fields keep their value, objects merge,
 arrays replace, and read-only fields are ignored. A `--file` that is not a JSON
 object is refused.
 
+Deleting a key from the file does not remove it from the monitor, so an action
+you cut from an edited `view --json` file stays bound. Set the entry to `null`
+instead: `"sharedActions": { "7": null }` unbinds shared action 7, and
+`"inlineActions": { "pager": null }` deletes the inline action `pager`. `null`
+resets any other field to its default.
+
 Example: a patch that renames a monitor and changes its lookback.
 
 ```json

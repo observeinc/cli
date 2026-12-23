@@ -150,17 +150,6 @@ describe("monitor action view", () => {
     expect(stdout.join("")).toContain("***REDACTED***");
   });
 
-  test("--format csv sends the partial-list notes to stderr", async () => {
-    const { context, stdout, stderr } = createMockContext();
-    await dependents.call(context, { format: "csv" }, "77", deps);
-    expect(stdout.join("")).toContain("cpu high");
-    expect(stdout.join("")).not.toContain("hidden from you");
-    expect(stderr.join("")).toContain(
-      "2 monitor(s) and 0 dataset(s) are hidden",
-    );
-    expect(stderr.join("")).toContain("default unhealthy-dataset");
-  });
-
   test("a closed gate prints the not-enabled message", async () => {
     getFn.mockImplementationOnce(() => Promise.reject(gateClosed()));
     const { context, stderr, getExitCode } = createMockContext();
@@ -389,6 +378,47 @@ describe("monitor action dependents", () => {
     expect(stdout.join("")).toContain("cpu high");
     expect(stdout.join("")).toContain("2 monitor(s)");
     expect(stdout.join("")).toContain("default unhealthy-dataset");
+  });
+
+  test("--format csv sends the partial-list notes to stderr", async () => {
+    const { context, stdout, stderr } = createMockContext();
+    await dependents.call(context, { format: "csv" }, "77", deps);
+    expect(stdout.join("")).toContain("cpu high");
+    expect(stdout.join("")).not.toContain("hidden from you");
+    expect(stderr.join("")).toContain(
+      "2 monitor(s) and 0 dataset(s) are hidden",
+    );
+    expect(stderr.join("")).toContain("default unhealthy-dataset");
+  });
+
+  test("a cut-off page is reported in every format", async () => {
+    const page = {
+      dependents: [{ id: "5", label: "cpu high", dependentType: "Monitor" }],
+      meta: { totalCount: 40 },
+      dependentCounts: {
+        monitors: 40,
+        datasets: 0,
+        restrictedMonitors: 0,
+        restrictedDatasets: 0,
+      },
+      datasetHealthDefault: false,
+    };
+    getFn.mockImplementationOnce(() => Promise.resolve(page));
+    const csv = createMockContext();
+    await dependents.call(
+      csv.context,
+      { format: "csv", limit: 1 },
+      "77",
+      deps,
+    );
+    expect(csv.stderr.join("")).toContain("Showing 1 of 40 dependents");
+    expect(csv.stderr.join("")).toContain("--offset 1");
+    expect(csv.stdout.join("")).not.toContain("Showing");
+
+    getFn.mockImplementationOnce(() => Promise.resolve(page));
+    const table = createMockContext();
+    await dependents.call(table.context, { limit: 1 }, "77", deps);
+    expect(table.stdout.join("")).toContain("Showing 1 of 40 dependents");
   });
 
   test("a closed gate prints the not-enabled message", async () => {

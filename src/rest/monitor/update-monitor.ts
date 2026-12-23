@@ -1,6 +1,6 @@
 import type { Config } from "../../lib/config";
 import { ObserveRestSDK } from "../client";
-import type { MonitorApi, MonitorUpdateRequest } from "../generated";
+import type { MonitorApi } from "../generated";
 import { MONITOR_API_VERSION, requireVersionedApi } from "./versioned";
 
 export interface UpdateMonitorSdk {
@@ -27,7 +27,7 @@ export async function updateMonitor({
   await requireVersionedApi(() =>
     client.monitorApi.updateMonitor({
       id: String(id),
-      monitorUpdateRequest: patch as unknown as MonitorUpdateRequest,
+      monitorUpdateRequest: patch,
       observeApiVersion: MONITOR_API_VERSION,
     }),
   );

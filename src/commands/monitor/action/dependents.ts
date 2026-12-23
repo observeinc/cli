@@ -72,6 +72,12 @@ export async function dependents(
         `${c.restrictedMonitors} monitor(s) and ${c.restrictedDatasets} dataset(s) are hidden from you.`,
       );
     }
+    const shown = (flags.offset ?? 0) + result.dependents.length;
+    if (result.meta.totalCount > shown) {
+      notes.push(
+        `Showing ${result.dependents.length} of ${result.meta.totalCount} dependents. Use --offset ${shown} to see the next page.`,
+      );
+    }
     if (result.datasetHealthDefault) {
       notes.push(
         "This is the account's default unhealthy-dataset notification.",
