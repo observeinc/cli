@@ -20,6 +20,8 @@ const loadConfigFn = mock(
   }),
 );
 
+const TEST_MONITOR_ID = "41076897";
+
 function monitorStub(overrides: Record<string, unknown> = {}): MonitorResource {
   return {
     id: TEST_MONITOR_ID,

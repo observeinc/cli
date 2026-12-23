@@ -37,7 +37,7 @@ const updateMonitorFn = mock(
   (_params: {
     config: Config;
     id: number;
-    patch: { disabled: boolean };
+    patch: Record<string, unknown>;
   }): Promise<void> => Promise.resolve(),
 );
 
