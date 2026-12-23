@@ -9,9 +9,7 @@ import {
 } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { Config } from "../../lib/config";
-import type { AnyMonitor } from "../../rest/monitor/versioned";
-import { MonitorV2RuleKind } from "../../rest/monitor/types";
-import type { Monitor } from "../../rest/monitor/types";
+import { MonitorRuleKind, type MonitorResource } from "../../rest/generated";
 
 const TEST_MONITOR_ID = "41076897";
 
@@ -23,15 +21,16 @@ const loadConfigFn = mock(
   }),
 );
 
-function monitorStub(overrides: Partial<Monitor> = {}): Monitor {
+function monitorStub(
+  overrides: Record<string, unknown> = {},
+): MonitorResource {
   return {
     id: TEST_MONITOR_ID,
     name: "Joe - Test Monitor",
-    ruleKind: MonitorV2RuleKind.Count,
-    definition: {},
+    ruleKind: MonitorRuleKind.Count,
     disabled: false,
     ...overrides,
-  };
+  } as unknown as MonitorResource;
 }
 
 const updateMonitorFn = mock(
@@ -43,7 +42,7 @@ const updateMonitorFn = mock(
 );
 
 const getMonitorFn = mock(
-  (_params: { config: Config; id: number }): Promise<AnyMonitor | null> =>
+  (_params: { config: Config; id: number }): Promise<MonitorResource | null> =>
     Promise.resolve(monitorStub({ disabled: false })),
 );
 
@@ -147,7 +146,7 @@ describe("monitor enable — output", () => {
     );
     const { context, stdout } = createMockContext();
     await enable.call(context, { json: true }, TEST_MONITOR_ID, deps);
-    const result = JSON.parse(stdout.join("")) as Monitor;
+    const result = JSON.parse(stdout.join("")) as MonitorResource;
     expect(result).toMatchObject({
       id: TEST_MONITOR_ID,
       name: "Joe - Test Monitor",

@@ -217,6 +217,7 @@ function parseFields(value: string): FieldName[] {
 }
 
 export const listCommand = defineCommand({
+  experimental: true,
   loader: async () => list,
   parameters: {
     positional: {

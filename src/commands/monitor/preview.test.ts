@@ -159,15 +159,6 @@ describe("monitor preview", () => {
     expect(JSON.parse(stdout.join(""))).toEqual(RESPONSE);
   });
 
-  test("a legacy-shaped file is refused without calling the API", async () => {
-    file = JSON.stringify({ name: "x", ruleKind: "Count", definition: {} });
-    const { context, stderr, getExitCode } = createMockContext();
-    await preview.call(context, { file: "m.json" }, deps);
-    expect(getExitCode()).toBe(1);
-    expect(stderr.join("")).toContain("versioned");
-    expect(previewFn).not.toHaveBeenCalled();
-  });
-
   test("--active-at with --start or --end is refused", async () => {
     for (const extra of [{ start: "x" }, { end: "x" }]) {
       previewFn.mockClear();

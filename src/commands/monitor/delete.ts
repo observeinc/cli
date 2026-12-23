@@ -88,6 +88,7 @@ export async function deleteMonitorCommand(
 }
 
 export const deleteCommand = defineCommand({
+  experimental: true,
   loader: async () => deleteMonitorCommand,
   parameters: {
     positional: {

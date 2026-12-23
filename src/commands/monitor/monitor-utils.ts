@@ -1,9 +1,8 @@
 import chalk from "chalk";
 import { MonitorRuleKind } from "../../rest/generated";
-import type { MonitorV2RuleKind } from "../../rest/monitor/types";
 
 export function ruleKindColor(
-  kind: MonitorRuleKind | MonitorV2RuleKind | undefined,
+  kind: MonitorRuleKind | undefined,
 ): string {
   if (!kind) return chalk.dim("-");
   switch (kind) {

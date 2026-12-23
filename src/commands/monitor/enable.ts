@@ -66,6 +66,7 @@ export async function enable(
 }
 
 export const enableCommand = defineCommand({
+  experimental: true,
   loader: async () => enable,
   parameters: {
     positional: {

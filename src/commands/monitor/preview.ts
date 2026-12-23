@@ -10,7 +10,6 @@ import {
   type CompositeMonitorPreviewAlert,
   type MonitorCreateRequest,
 } from "../../rest/generated";
-import { isLegacyBody } from "../../rest/monitor/versioned";
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
 import { muteStatusWriter } from "../../lib/writer";
@@ -93,13 +92,6 @@ export async function preview(
       return;
     }
     const body = parsed as Record<string, unknown>;
-    if (isLegacyBody(body)) {
-      writer.error(
-        "--file must be the versioned monitor shape (inputQuery, rules, ...), not the legacy definition/actionRules shape. Use `monitor view --json` on an account with the versioned API.",
-      );
-      process.exitCode = 1;
-      return;
-    }
     if (flags.activeAt && (flags.start || flags.end)) {
       writer.error("--active-at cannot be combined with --start or --end.");
       process.exitCode = 1;

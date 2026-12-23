@@ -32,7 +32,7 @@ describe("createMonitor", () => {
     respond = () => Promise.resolve({ id: "7" });
   });
 
-  test("a versioned body is sent whole with the version header", async () => {
+  test("the body is sent whole with the version header", async () => {
     const monitor = { name: "m", ruleKind: "Count", lookbackSeconds: 60 };
     const created = await createMonitor({
       config: CONFIG,
@@ -45,13 +45,7 @@ describe("createMonitor", () => {
     ]);
   });
 
-  test("a legacy body is sent without a version header", async () => {
-    const monitor = { name: "m", ruleKind: "Count", definition: {} };
-    await createMonitor({ config: CONFIG, monitor, sdk: stubSdk });
-    expect(calls).toEqual([{ monitorCreateRequest: monitor }]);
-  });
-
-  test("a 403 on a versioned body says the versioned API is not enabled", async () => {
+  test("a closed gate says the versioned API is not enabled", async () => {
     respond = () =>
       Promise.reject(
         new ResponseError(

@@ -4,12 +4,11 @@ import { resolve } from "node:path";
 import type { LocalContext } from "../../context";
 import { createMonitor } from "../../rest/monitor/create-monitor";
 import { getMonitor } from "../../rest/monitor/get-monitor";
-import { MonitorV2RuleKind } from "../../rest/monitor/types";
+import { MonitorRuleKind } from "../../rest/generated";
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
 import { muteStatusWriter } from "../../lib/writer";
 import { parseMonitorId, parseJsonFile } from "../../lib/parsers";
-import { isLegacyBody } from "../../rest/monitor/versioned";
 import { REDACTED_PLACEHOLDER, findRedactedPaths } from "./monitor-utils";
 
 interface CreateMonitorFlags {
@@ -53,14 +52,8 @@ export async function create(
     }
     if (!parsed.ruleKind) {
       writer.error(
-        `--file must contain a "ruleKind" field (${Object.values(MonitorV2RuleKind).join(", ")}).`,
+        `--file must contain a "ruleKind" field (${Object.values(MonitorRuleKind).join(", ")}).`,
       );
-      process.exitCode = 1;
-      return;
-    }
-    const legacy = isLegacyBody(parsed);
-    if (legacy && !parsed.definition) {
-      writer.error('--file must contain a "definition" field.');
       process.exitCode = 1;
       return;
     }
@@ -75,18 +68,9 @@ export async function create(
 
     const created = await createMonitorImpl({
       config,
-      // The versioned body is sent whole; the server ignores the read-only
-      // fields of a `monitor view --json` copy.
-      monitor: legacy
-        ? {
-            name: parsed.name,
-            ruleKind: parsed.ruleKind,
-            definition: parsed.definition,
-            ...(parsed.actionRules != null && {
-              actionRules: parsed.actionRules,
-            }),
-          }
-        : parsed,
+      // The body is sent whole; the server ignores the read-only fields of a
+      // `monitor view --json` copy.
+      monitor: parsed,
     });
 
     let createdId: number;
@@ -115,6 +99,7 @@ export async function create(
 }
 
 export const createCommand = defineCommand({
+  experimental: true,
   loader: async () => create,
   parameters: {
     positional: { kind: "tuple", parameters: [] },
@@ -138,27 +123,18 @@ export const createCommand = defineCommand({
     fullDescription: [
       "Create a new monitor from a JSON file.",
       "",
-      "The file is either shape. Accounts with the versioned monitor API take",
-      "the shape `monitor view --json` prints (Observe-Api-Version 2026-10-06):",
+      "The file is the shape `monitor view --json` prints, the body of",
+      "MonitorCreateRequest (Observe-Api-Version 2026-10-06):",
       "  name        (string)  Monitor name",
-      "  ruleKind    (Count | Threshold | Anomaly | Promote)",
+      `  ruleKind    (${Object.values(MonitorRuleKind).join(" | ")})`,
       "  inputQuery, rules, lookbackSeconds, scheduling, sharedActions,",
       "  inlineActions, and the rest of MonitorCreateRequest",
-      "A file with a `definition` or `actionRules` key is the legacy shape, which",
-      "every account takes:",
-      "  name       (string)  Monitor name",
-      `  ruleKind   (${Object.values(MonitorV2RuleKind).join(" | ")})`,
-      "  definition (object)  MonitorV2Definition",
-      "  actionRules (array)  Array<MonitorV2ActionRule>, optional",
       "",
-      "A versioned file on an account without the versioned API fails with a",
-      "message saying so. A masked value (***REDACTED***, from a viewed webhook",
-      "header) is refused: a create cannot save a mask, so put the real value in.",
+      "A tenant without the versioned monitor API gets an error saying so. A",
+      "masked value (***REDACTED***, from a viewed webhook header) is refused: a",
+      "create cannot save a mask, so put the real value in.",
       "",
-      "Full schema reference: https://developer.observeinc.com/#model/monitorv2definition",
-      "",
-      "Minimal legacy definition example:",
-      '  {"inputQuery":{"outputStage":"main","stages":[{"stageID":"main","pipeline":"filter true"}]},"rules":[]}',
+      "Full schema reference: https://developer.observeinc.com/#model/monitorcreaterequest",
     ].join("\n"),
   },
 });

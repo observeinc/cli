@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Config } from "../../lib/config";
 import { ResponseError } from "../generated/runtime";
 import { deleteMonitor, type DeleteMonitorSdk } from "./delete-monitor";
+import { VersionedNotEnabledError } from "./versioned";
 
 const CONFIG: Config = {
   customerId: "test-customer",
@@ -46,17 +47,18 @@ describe("deleteMonitor", () => {
     expect(calls).toEqual([{ id: "5", observeApiVersion: "2026-10-06" }]);
   });
 
-  test("falls back to the unversioned delete on 403", async () => {
-    respond = (params) =>
-      params.observeApiVersion ? gateClosed() : Promise.resolve();
-    await deleteMonitor({ config: CONFIG, id: 5, sdk: stubSdk });
-    expect(calls).toEqual([
-      { id: "5", observeApiVersion: "2026-10-06" },
-      { id: "5" },
-    ]);
+  test("a closed gate says the versioned API is not enabled", async () => {
+    respond = gateClosed;
+    const err = await deleteMonitor({
+      config: CONFIG,
+      id: 5,
+      sdk: stubSdk,
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(VersionedNotEnabledError);
+    expect(calls).toHaveLength(1);
   });
 
-  test("a permission 403 is surfaced, not retried unversioned", async () => {
+  test("a permission 403 is surfaced, not mistaken for the gate", async () => {
     respond = status(403, '{"type":"forbidden","message":"cannot edit"}');
     const err = await deleteMonitor({
       config: CONFIG,
@@ -67,7 +69,7 @@ describe("deleteMonitor", () => {
     expect(calls).toHaveLength(1);
   });
 
-  test("a 409 from a composite is reported without falling back", async () => {
+  test("a 409 from a composite is reported as it is", async () => {
     respond = status(409);
     const err = await deleteMonitor({
       config: CONFIG,

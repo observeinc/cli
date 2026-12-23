@@ -57,7 +57,7 @@ describe("updateMonitor", () => {
     expect(body).toEqual({ name: "n" });
   });
 
-  test("a versioned patch is sent with the version header", async () => {
+  test("the patch is sent with the version header", async () => {
     await updateMonitor({
       config: CONFIG,
       id: 42,
@@ -68,46 +68,19 @@ describe("updateMonitor", () => {
     expect(calls[0]!.observeApiVersion).toBe("2026-10-06");
   });
 
-  test("a legacy patch is sent without a version header and is not probed", async () => {
-    await updateMonitor({
-      config: CONFIG,
-      id: 42,
-      sdk: stubSdk,
-      patch: { definition: { rules: [] } },
-    });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.observeApiVersion).toBeUndefined();
-  });
-
-  test("a shared-key patch falls back to the legacy request on 403", async () => {
-    respond = (params) =>
-      params.observeApiVersion ? forbidden() : Promise.resolve();
-    await updateMonitor({
-      config: CONFIG,
-      id: 42,
-      sdk: stubSdk,
-      patch: { disabled: true },
-    });
-    expect(calls.map((c) => c.observeApiVersion)).toEqual([
-      "2026-10-06",
-      undefined,
-    ]);
-    expect(calls[1]!.monitorUpdateRequest).toEqual({ disabled: true });
-  });
-
-  test("a versioned-only patch is not retried on 403", async () => {
+  test("a closed gate says the versioned API is not enabled", async () => {
     respond = forbidden;
     const err = await updateMonitor({
       config: CONFIG,
       id: 42,
       sdk: stubSdk,
-      patch: { scheduling: {} },
+      patch: { disabled: true },
     }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(VersionedNotEnabledError);
     expect(calls).toHaveLength(1);
   });
 
-  test("rethrows a non-403 error without falling back", async () => {
+  test("rethrows a non-403 error", async () => {
     respond = () =>
       Promise.reject(new ResponseError(new Response("", { status: 409 })));
     const err = await updateMonitor({
@@ -120,7 +93,7 @@ describe("updateMonitor", () => {
     expect(calls).toHaveLength(1);
   });
 
-  test("a permission 403 is surfaced, not retried on the legacy endpoint", async () => {
+  test("a permission 403 is surfaced, not mistaken for the gate", async () => {
     respond = () =>
       Promise.reject(
         new ResponseError(

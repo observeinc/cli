@@ -4,8 +4,10 @@ Reference for `observe monitor` and its subcommands. For the one-line summary of
 each command, see the README. Run `observe monitor <command> --help` for the
 same flags in your installed version.
 
-Commands marked **experimental** are hidden until `OBSERVE_CLI_EXPERIMENTAL=1`
-is set, and their names, flags and output may change without notice.
+Every monitor command is **experimental**: hidden until
+`OBSERVE_CLI_EXPERIMENTAL=1` is set, and its name, flags and output may change
+without notice. They stay experimental until the versioned monitor API is on
+for every tenant.
 
 Every command reads the profile set up by `observe auth login`. A failure in a
 command prints a line starting with `✗` to stderr and exits with code 1; most
@@ -16,8 +18,8 @@ rather than matching the text.
 
 - [Common errors](#common-errors)
 - [Monitors](#monitors): list, view, create, update, delete, enable, disable
-- [unmute](#monitor-unmute) and [preview](#monitor-preview) (experimental)
-- [Shared actions](#shared-actions) (experimental)
+- [unmute](#monitor-unmute) and [preview](#monitor-preview)
+- [Shared actions](#shared-actions)
 
 ## Common errors
 
@@ -35,24 +37,18 @@ does the same where it is offered.
 
 ## Monitors
 
-### Versioned and legacy shapes
+### Versioned API only
 
-`monitor view --json` prints a monitor, and `create` and `update` read the same
-file. Accounts with the versioned monitor API (`Observe-Api-Version
-2026-10-06`) use the native shape: `name`, `ruleKind`, `lookbackSeconds`,
-`inputQuery`, `rules`, `scheduling`, `sharedActions`, `inlineActions` and so on.
-All accounts take the legacy shape, which wraps the query in `definition` and
-the notification rules in `actionRules`. A file with a `definition` or
-`actionRules` key is treated as legacy.
+The monitor commands use the versioned monitor API (`Observe-Api-Version
+2026-10-06`) and nothing else. `monitor view --json` prints the native monitor
+(`name`, `ruleKind`, `lookbackSeconds`, `inputQuery`, `rules`, `scheduling`,
+`sharedActions`, `inlineActions` and so on), and `create` and `update` read the
+same shape. There is no legacy shape: a file with `definition` or `actionRules`
+is sent as it is and the server rejects it.
 
-On an account without the versioned API, `view`, `enable`, `disable` and
-`delete` fall back to the legacy API on their own, and so does `update` for a
-legacy-shape file or a patch of only `name`, `description`, `disabled` and
-`ruleKind`. A legacy-shape `create` file works on every account. A
-versioned-shape `create` file, and an `update` patch with any other versioned
-field, fail with `The versioned monitor API is not enabled for this account, and
-the file uses its shape. Use the legacy shape (ruleKind, definition,
-actionRules) or ask Observe to enable it.`
+A tenant without the versioned API gets `The versioned monitor API is not
+enabled for this tenant.` from every monitor command, and nothing falls back to
+another API.
 
 Secret values such as webhook headers print as `***REDACTED***`. Send a mask
 back unchanged on `update` to keep the stored value. `create` refuses a file
@@ -85,10 +81,7 @@ observe monitor view 42001 --json > monitor.json
 
 Takes a monitor ID. Flags: `--format json|csv`, `--json`. Without a format flag
 it prints a summary (ID, name, kind, health, the IDs of bound shared actions and
-the names of inline actions) followed by the query and rules as JSON. On an
-account without the versioned API it prints the action rules (action ID, inline,
-type) and the `definition` instead. The `--json` body is the file you can edit and
-pass to `monitor update --file`.
+the names of inline actions) followed by the query and rules as JSON. The `--json` body is the file you can edit and pass to `monitor update --file`.
 
 ### monitor create
 
@@ -103,7 +96,7 @@ observe monitor create --file monitor.json
 | `--file <path>` | JSON file with the monitor (required) |
 | `--json`        | Print the created monitor as JSON     |
 
-Example input, versioned shape:
+Example input:
 
 ```json
 {
@@ -136,32 +129,14 @@ Example input, versioned shape:
 }
 ```
 
-Example input, legacy shape:
-
-```json
-{
-  "name": "Checkout errors (legacy)",
-  "ruleKind": "Count",
-  "definition": {
-    "inputQuery": {
-      "outputStage": "main",
-      "stages": [{ "stageID": "main", "pipeline": "filter true" }]
-    },
-    "rules": []
-  }
-}
-```
-
 Example output:
 
 ```text
 Monitor 42001 created.
 ```
 
-Errors: a legacy file without `definition` prints `--file must contain a
-"definition" field.`; a file with masked values names the paths to replace;
-a versioned file on an account without the versioned API fails as described
-above; an invalid definition is a 422.
+Errors: a file with masked values names the paths to replace; a tenant without
+the versioned API fails as described above; an invalid definition is a 422.
 
 ### monitor update
 
@@ -176,11 +151,9 @@ observe monitor update 42001 --file monitor.json
 | `--file <path>` | JSON merge patch, or a full file from `monitor view --json` (required) |
 | `--json`        | Print the updated monitor as JSON                                      |
 
-On the versioned API the file is a JSON merge patch: omitted fields keep their
-value, objects merge, arrays replace, and read-only fields are ignored. A legacy
-file patches `name`, `description`, `ruleKind`, `definition`, `actionRules` and
-`disabled`. A legacy file that holds masked values is refused, since the legacy
-API would store the mask as the value; use the versioned shape.
+The file is a JSON merge patch: omitted fields keep their value, objects merge,
+arrays replace, and read-only fields are ignored. A `--file` that is not a JSON
+object is refused.
 
 Example: a patch that renames a monitor and changes its lookback.
 
@@ -265,8 +238,7 @@ healthy monitor from an input query that returned no rows. Server warnings print
 as `<code>: <message>` above the table.
 
 Errors: `--active-at cannot be combined with --start or --end.`; an `--file` that
-is not a JSON object, or that uses the legacy shape (`definition` or
-`actionRules`), so a legacy `view --json` file cannot be previewed; a 422 for an invalid definition; the not-enabled error
+is not a JSON object; a 422 for an invalid definition; the not-enabled error
 when the preview API is off for your account.
 
 ## Shared actions
