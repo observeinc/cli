@@ -4,11 +4,12 @@ import type { LocalContext } from "../../context";
 import { getMonitor } from "../../rest/monitor/get-monitor";
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
-import { muteStatusWriter } from "../../lib/writer";
+import { muteStatusWriter, type Writer } from "../../lib/writer";
 import { renderObject } from "../../lib/formatters/object";
 import { renderAsCSV } from "../../lib/formatters/csv";
 import { parseMonitorId } from "../../lib/parsers";
 import { ruleKindColor } from "./monitor-utils";
+import type { MonitorResource } from "../../rest/generated";
 
 type OutputFormat = "json" | "csv";
 
@@ -79,36 +80,45 @@ export async function view(
         (monitor.disabled ? "  " + chalk.yellow("DISABLED") : ""),
     );
 
-    const viewData = {
-      id: monitor.id,
-      name: monitor.name,
-      disabled: monitor.disabled ?? false,
-      ruleKind: monitor.ruleKind,
-      actionRules: (monitor.actionRules ?? []).map((r) => ({
-        actionId: r.actionId,
-        inline: r.definition?.inline ?? false,
-        type: r.definition?.type ?? "-",
-      })),
-      scheduling: monitor.effectiveScheduling
-        ? {
-            transform: monitor.effectiveScheduling.transform
-              ? "transform-driven"
-              : undefined,
-            scheduled:
-              monitor.effectiveScheduling.scheduled?.cronConfig ?? undefined,
-          }
-        : undefined,
-    };
-
-    renderObject(viewData, (text) => writer.write(text));
-
-    writer.write("");
-    writer.write(chalk.bold("Definition:"));
-    writer.write(JSON.stringify(stripLayout(monitor.definition), null, 2));
+    writeMonitor(monitor, writer);
   } catch (error) {
     writer.error(`Error: ${await formatApiError(error)}`);
     process.exitCode = 1;
   }
+}
+
+function writeMonitor(monitor: MonitorResource, writer: Writer): void {
+  const viewData = {
+    id: monitor.id,
+    name: monitor.name,
+    description: monitor.description ?? undefined,
+    disabled: monitor.disabled,
+    ruleKind: monitor.ruleKind,
+    health: monitor.health,
+    updatedAt: monitor.updatedAt,
+    sharedActions: Object.keys(monitor.sharedActions),
+    inlineActions: Object.keys(monitor.inlineActions),
+  };
+
+  renderObject(viewData, (text) => writer.write(text));
+
+  writer.write("");
+  writer.write(chalk.bold("Query and rules:"));
+  writer.write(
+    JSON.stringify(
+      stripLayout({
+        lookbackSeconds: monitor.lookbackSeconds,
+        scheduling: monitor.scheduling,
+        inputQuery: monitor.inputQuery,
+        valueColumn: monitor.valueColumn,
+        aggregation: monitor.aggregation,
+        baseline: monitor.baseline,
+        rules: monitor.rules,
+      }),
+      null,
+      2,
+    ),
+  );
 }
 
 function stripLayout(obj: unknown): unknown {
@@ -154,5 +164,14 @@ export const viewCommand = defineCommand({
   },
   docs: {
     brief: "View details of a monitor",
+    fullDescription: [
+      "View a monitor. `--json` prints the native monitor (Observe-Api-Version",
+      "2026-10-06) as received; it can be edited and passed to",
+      "`monitor update --file`.",
+      "",
+      "Secret values, such as webhook header values the server masks, print as",
+      "***REDACTED***. Send them back unchanged on update to keep the stored",
+      "value.",
+    ].join("\n"),
   },
 });

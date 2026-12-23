@@ -35,7 +35,8 @@ src/
 ├── commands/           # CLI commands organized by resource
 │   ├── alert/          # Alert commands (list, view)
 │   ├── apm/            # APM commands: service list, environment list, invocation-graph; service-health list, service-alert list, service-monitor list (experimental: gated + hidden)
-│   ├── monitor/        # Monitor commands
+│   ├── monitor/        # Monitor commands (list, view, create, update, delete, enable, disable, unmute, preview; all experimental); versioned API only (2026-10-06), no legacy fallback
+│   │   ├── action/     # Shared monitor action commands: list, view, create, update, delete, dependents (experimental)
 │   │   └── mute/       # Monitor mute commands (list, view, create, update, delete)
 │   ├── auth/           # Auth commands (configure, login, logout, status)
 │   ├── cli/            # CLI management (install, uninstall, upgrade)

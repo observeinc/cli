@@ -9,13 +9,8 @@ import {
 } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { Config } from "../../lib/config";
-import {
-  MonitorV2RuleKind,
-  type Monitor,
-  type MonitorV2Definition,
-} from "../../rest/monitor/types";
-
-const TEST_MONITOR_ID = "41076897";
+import { MonitorRuleKind, type MonitorResource } from "../../rest/generated";
+import { VersionedNotEnabledError } from "../../rest/monitor/versioned";
 
 const loadConfigFn = mock(
   (): Config => ({
@@ -25,19 +20,16 @@ const loadConfigFn = mock(
   }),
 );
 
-const STUB_DEFINITION: MonitorV2Definition = {
-  inputQuery: { outputStage: "main", stages: [] },
-  rules: [],
-};
+const TEST_MONITOR_ID = "41076897";
 
-function monitorStub(overrides: Partial<Monitor> = {}): Monitor {
+function monitorStub(overrides: Record<string, unknown> = {}): MonitorResource {
   return {
     id: TEST_MONITOR_ID,
     name: "Joe - Test Monitor",
-    ruleKind: MonitorV2RuleKind.Count,
-    definition: STUB_DEFINITION,
+    ruleKind: MonitorRuleKind.Count,
+    lookbackSeconds: 300,
     ...overrides,
-  };
+  } as unknown as MonitorResource;
 }
 
 const STUB_FILE = JSON.stringify(monitorStub());
@@ -47,7 +39,7 @@ const updateMonitorFn = mock(
 );
 
 const getMonitorFn = mock(
-  (_params: { config: Config; id: number }): Promise<Monitor | null> =>
+  (_params: { config: Config; id: number }): Promise<MonitorResource | null> =>
     Promise.resolve(monitorStub()),
 );
 
@@ -115,7 +107,7 @@ describe("monitor update — API forwarding", () => {
     readFileFn.mockClear();
   });
 
-  test("passes numeric ID and patchable fields from --file to updateMonitor", async () => {
+  test("passes numeric ID and the --file body whole to updateMonitor", async () => {
     const { context } = createMockContext();
     await update.call(
       context,
@@ -124,53 +116,10 @@ describe("monitor update — API forwarding", () => {
       deps,
     );
     expect(updateMonitorFn).toHaveBeenCalledTimes(1);
-    const call = updateMonitorFn.mock.calls[0]![0] as unknown as {
-      id: number;
-      name: string;
-      ruleKind: string;
-    };
-    expect(call.id).toBe(Number(TEST_MONITOR_ID));
-    expect(call.name).toBe("Joe - Test Monitor");
-    expect(call.ruleKind).toBe(MonitorV2RuleKind.Count);
-  });
-
-  test("excludes effectiveScheduling from patch and uses numeric id", async () => {
-    readFileFn.mockImplementationOnce(() =>
-      JSON.stringify({
-        ...monitorStub(),
-        effectiveScheduling: { type: "Default" },
-      }),
-    );
-    const { context } = createMockContext();
-    await update.call(
-      context,
-      { file: "/monitor.json" },
-      TEST_MONITOR_ID,
-      deps,
-    );
-    const call = updateMonitorFn.mock.calls[0]![0] as unknown as {
-      id: unknown;
-      effectiveScheduling?: unknown;
-    };
-    expect(call).not.toHaveProperty("effectiveScheduling");
-    expect(call.id).toBe(Number(TEST_MONITOR_ID));
-  });
-
-  test("excludes fields absent from the file (undefined) from patch", async () => {
-    readFileFn.mockImplementationOnce(() =>
-      JSON.stringify({ name: "Only Name", ruleKind: MonitorV2RuleKind.Count }),
-    );
-    const { context } = createMockContext();
-    await update.call(
-      context,
-      { file: "/monitor.json" },
-      TEST_MONITOR_ID,
-      deps,
-    );
-    const call = updateMonitorFn.mock.calls[0]![0] as unknown as object;
-    expect(call).not.toHaveProperty("description");
-    expect(call).not.toHaveProperty("definition");
-    expect(call).not.toHaveProperty("actionRules");
+    expect(updateMonitorFn.mock.calls[0]![0]).toMatchObject({
+      id: Number(TEST_MONITOR_ID),
+      patch: monitorStub(),
+    });
   });
 
   test("does not call getMonitor when --json is not set", async () => {
@@ -195,6 +144,27 @@ describe("monitor update — API forwarding", () => {
     expect(getMonitorFn).toHaveBeenCalledTimes(1);
     expect(getMonitorFn.mock.calls[0]![0]).toMatchObject({
       id: Number(TEST_MONITOR_ID),
+    });
+  });
+});
+
+describe("monitor update — masked values", () => {
+  beforeEach(() => updateMonitorFn.mockClear());
+
+  test("a masked value is sent back as it is", async () => {
+    const file = {
+      id: "42",
+      name: "n",
+      lookbackSeconds: 600,
+      inlineActions: { hook: { headers: [{ value: "***REDACTED***" }] } },
+    };
+    readFileFn.mockImplementationOnce(() => JSON.stringify(file));
+    const { context, getExitCode } = createMockContext();
+    await update.call(context, { file: "/m.json" }, "42", deps);
+    expect(getExitCode()).toBeUndefined();
+    expect(updateMonitorFn.mock.calls[0]![0]).toMatchObject({
+      id: 42,
+      patch: file,
     });
   });
 });
@@ -228,7 +198,7 @@ describe("monitor update — output", () => {
       TEST_MONITOR_ID,
       deps,
     );
-    const result = JSON.parse(stdout.join("")) as Monitor;
+    const result = JSON.parse(stdout.join("")) as MonitorResource;
     expect(result).toMatchObject({ id: TEST_MONITOR_ID, name: "Updated Name" });
   });
 });
@@ -253,6 +223,23 @@ describe("monitor update — error handling", () => {
     );
     expect(getExitCode()).toBe(1);
     expect(stderr.join("")).toContain("Error");
+  });
+
+  test("a closed gate prints that the versioned API is not enabled", async () => {
+    updateMonitorFn.mockImplementationOnce(() =>
+      Promise.reject(new VersionedNotEnabledError()),
+    );
+    const { context, stderr, getExitCode } = createMockContext();
+    await update.call(
+      context,
+      { file: "/monitor.json" },
+      TEST_MONITOR_ID,
+      deps,
+    );
+    expect(getExitCode()).toBe(1);
+    expect(stderr.join("")).toContain(
+      "The versioned monitor API is not enabled for this tenant.",
+    );
   });
 
   test("loadConfig error exits with code 1 and prints to stderr", async () => {
@@ -310,4 +297,34 @@ describe("monitor update — error handling", () => {
     expect(getExitCode()).toBe(1);
     expect(stderr.join("")).toContain("Error");
   });
+});
+
+describe("monitor update — --file shape", () => {
+  beforeEach(() => {
+    updateMonitorFn.mockClear();
+    getMonitorFn.mockClear();
+  });
+
+  for (const [label, content] of [
+    ["an array", "[]"],
+    ["an array of objects", '[{"name":"x"}]'],
+    ["null", "null"],
+    ["a string", '"abc"'],
+    ["a number", "5"],
+    ["a boolean", "true"],
+  ] as const) {
+    test(`${label} exits with code 1 and does not call updateMonitor`, async () => {
+      readFileFn.mockImplementationOnce(() => content);
+      const { context, stderr, getExitCode } = createMockContext();
+      await update.call(
+        context,
+        { file: "/monitor.json" },
+        TEST_MONITOR_ID,
+        deps,
+      );
+      expect(getExitCode()).toBe(1);
+      expect(stderr.join("")).toContain("--file must contain a JSON object");
+      expect(updateMonitorFn).not.toHaveBeenCalled();
+    });
+  }
 });

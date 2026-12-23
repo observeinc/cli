@@ -89,6 +89,33 @@ export OBSERVE_CLI_EXPERIMENTAL=1
 observe help            # experimental commands now appear, tagged [experimental]
 ```
 
+The monitor commands below use the versioned monitor API only
+(`Observe-Api-Version: 2026-10-06`, and `2026-08-04` for `monitor list`); there
+is no legacy shape or fallback. On a tenant without it, `list`, `view`,
+`create`, `update`, `delete`, `enable` and `disable` print `The versioned monitor
+API is not enabled for this tenant.`; `preview`, `unmute` and the `action`
+commands print the generic not-enabled message. They stay experimental until the
+versioned API is on for every tenant. Flags, example files and error cases are
+in [docs/monitor.md](docs/monitor.md). `monitor mute` is not experimental.
+
+| Command                             | Description                                                    |
+| ----------------------------------- | -------------------------------------------------------------- |
+| `observe monitor list`              | List and search monitors                                       |
+| `observe monitor view`              | View a monitor, with its query and rules                       |
+| `observe monitor create`            | Create a monitor from a JSON file                              |
+| `observe monitor update`            | Update a monitor from a JSON file                              |
+| `observe monitor delete`            | Delete a monitor                                               |
+| `observe monitor enable`            | Enable a monitor                                               |
+| `observe monitor disable`           | Disable a monitor                                              |
+| `observe monitor action list`       | List shared monitor actions (email, webhook, Slack, PagerDuty) |
+| `observe monitor action view`       | View a shared monitor action                                   |
+| `observe monitor action create`     | Create a shared monitor action from a JSON file                |
+| `observe monitor action update`     | Update a shared monitor action with a JSON merge patch         |
+| `observe monitor action delete`     | Delete a shared monitor action (`--force` unbinds first)       |
+| `observe monitor action dependents` | List the monitors and datasets that use an action              |
+| `observe monitor preview`           | Preview the alerts a monitor definition would raise            |
+| `observe monitor unmute`            | Detach a monitor from every mute rule that targets it          |
+
 Assess a project's OpenTelemetry instrumentation compatibility:
 
 ```bash

@@ -9,8 +9,7 @@ import {
 } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { Config } from "../../lib/config";
-import { MonitorV2RuleKind } from "../../rest/monitor/types";
-import type { Monitor } from "../../rest/monitor/types";
+import { MonitorRuleKind, type MonitorResource } from "../../rest/generated";
 
 const TEST_MONITOR_ID = "41076897";
 
@@ -22,24 +21,26 @@ const loadConfigFn = mock(
   }),
 );
 
-function monitorStub(overrides: Partial<Monitor> = {}): Monitor {
+function monitorStub(overrides: Record<string, unknown> = {}): MonitorResource {
   return {
     id: TEST_MONITOR_ID,
     name: "Joe - Test Monitor",
-    ruleKind: MonitorV2RuleKind.Count,
-    definition: {},
+    ruleKind: MonitorRuleKind.Count,
     disabled: false,
     ...overrides,
-  };
+  } as unknown as MonitorResource;
 }
 
 const updateMonitorFn = mock(
-  (_params: { config: Config; id: number; disabled: boolean }): Promise<void> =>
-    Promise.resolve(),
+  (_params: {
+    config: Config;
+    id: number;
+    patch: Record<string, unknown>;
+  }): Promise<void> => Promise.resolve(),
 );
 
 const getMonitorFn = mock(
-  (_params: { config: Config; id: number }): Promise<Monitor | null> =>
+  (_params: { config: Config; id: number }): Promise<MonitorResource | null> =>
     Promise.resolve(monitorStub({ disabled: false })),
 );
 
@@ -104,7 +105,7 @@ describe("monitor enable — API forwarding", () => {
     expect(updateMonitorFn).toHaveBeenCalledTimes(1);
     expect(updateMonitorFn.mock.calls[0]![0]).toMatchObject({
       id: Number(TEST_MONITOR_ID),
-      disabled: false,
+      patch: { disabled: false },
     });
   });
 
@@ -143,7 +144,7 @@ describe("monitor enable — output", () => {
     );
     const { context, stdout } = createMockContext();
     await enable.call(context, { json: true }, TEST_MONITOR_ID, deps);
-    const result = JSON.parse(stdout.join("")) as Monitor;
+    const result = JSON.parse(stdout.join("")) as MonitorResource;
     expect(result).toMatchObject({
       id: TEST_MONITOR_ID,
       name: "Joe - Test Monitor",

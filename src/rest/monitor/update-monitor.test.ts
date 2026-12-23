@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Config } from "../../lib/config";
+import { ResponseError } from "../generated/runtime";
 import { updateMonitor, type UpdateMonitorSdk } from "./update-monitor";
-import { MonitorV2RuleKind } from "./types";
+import { VersionedNotEnabledError } from "./versioned";
 
 const CONFIG: Config = {
   customerId: "test-customer",
@@ -12,9 +13,12 @@ const CONFIG: Config = {
 /** Request params recorded by the stubbed generated client, in call order. */
 let calls: Record<string, unknown>[] = [];
 
+/** Set per-test to drive the stubbed generated client's response. */
+let respond: (params: Record<string, unknown>) => Promise<unknown>;
+
 const updateMonitorFn = mock((params: Record<string, unknown>) => {
   calls.push(params);
-  return Promise.resolve();
+  return respond(params);
 });
 
 const stubSdk: UpdateMonitorSdk = {
@@ -24,47 +28,112 @@ const stubSdk: UpdateMonitorSdk = {
   },
 };
 
+const forbidden = () =>
+  Promise.reject(
+    new ResponseError(
+      new Response(
+        '{"type":"forbidden","message":"this feature is currently not accessible and will be enabled at a later date"}',
+        { status: 403 },
+      ),
+    ),
+  );
+
 describe("updateMonitor", () => {
   beforeEach(() => {
     calls = [];
     updateMonitorFn.mockClear();
+    respond = () => Promise.resolve();
   });
 
-  test("sends the id as a string", async () => {
-    await updateMonitor({ config: CONFIG, id: 42, sdk: stubSdk, name: "n" });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.id).toBe("42");
-  });
-
-  test("sends the patch under both generated body keys", async () => {
+  test("sends the id as a string and does not leak config or sdk", async () => {
     await updateMonitor({
       config: CONFIG,
       id: 42,
       sdk: stubSdk,
-      name: "n",
-      ruleKind: MonitorV2RuleKind.Count,
+      patch: { name: "n" },
     });
-    const expected = { name: "n", ruleKind: "Count" };
-    expect(calls[0]!.monitorUpdateRequest).toEqual(expected);
-    expect(calls[0]!.monitorV2PatchRequest).toEqual(expected);
+    expect(calls[0]!.id).toBe("42");
+    const body = calls[0]!.monitorUpdateRequest as Record<string, unknown>;
+    expect(body).toEqual({ name: "n" });
   });
 
-  test("does not leak config or sdk into the patch", async () => {
-    await updateMonitor({ config: CONFIG, id: 42, sdk: stubSdk, name: "n" });
-    for (const key of ["monitorUpdateRequest", "monitorV2PatchRequest"]) {
-      const body = calls[0]![key] as Record<string, unknown>;
-      expect(body).not.toHaveProperty("config");
-      expect(body).not.toHaveProperty("sdk");
-      expect(body).not.toHaveProperty("id");
-    }
+  test("the patch is sent with the version header", async () => {
+    await updateMonitor({
+      config: CONFIG,
+      id: 42,
+      sdk: stubSdk,
+      patch: { lookbackSeconds: 600 },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.observeApiVersion).toBe("2026-10-06");
   });
 
-  test("sends no version header", async () => {
-    await updateMonitor({ config: CONFIG, id: 42, sdk: stubSdk, name: "n" });
+  test("a closed gate says the versioned API is not enabled", async () => {
+    respond = forbidden;
+    const err = await updateMonitor({
+      config: CONFIG,
+      id: 42,
+      sdk: stubSdk,
+      patch: { disabled: true },
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(VersionedNotEnabledError);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("rethrows a non-403 error", async () => {
+    respond = () =>
+      Promise.reject(new ResponseError(new Response("", { status: 409 })));
+    const err = await updateMonitor({
+      config: CONFIG,
+      id: 42,
+      sdk: stubSdk,
+      patch: { disabled: true },
+    }).catch((e: unknown) => e);
+    expect((err as ResponseError).response.status).toBe(409);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a permission 403 is surfaced, not mistaken for the gate", async () => {
+    respond = () =>
+      Promise.reject(
+        new ResponseError(
+          new Response('{"type":"forbidden","message":"cannot edit monitor"}', {
+            status: 403,
+          }),
+        ),
+      );
+    const err = await updateMonitor({
+      config: CONFIG,
+      id: 42,
+      sdk: stubSdk,
+      patch: { disabled: true },
+    }).catch((e: unknown) => e);
+    expect((err as ResponseError).response.status).toBe(403);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("does not pass stray file keys to the client call", async () => {
+    await updateMonitor({
+      config: CONFIG,
+      id: 42,
+      sdk: stubSdk,
+      patch: { name: "n", sdk: "x", config: "y" },
+    });
     expect(Object.keys(calls[0]!).sort()).toEqual([
       "id",
       "monitorUpdateRequest",
-      "monitorV2PatchRequest",
+      "observeApiVersion",
     ]);
+  });
+
+  test("sends a masked value as it is", async () => {
+    const inlineActions = { hook: { headers: [{ value: "***REDACTED***" }] } };
+    await updateMonitor({
+      config: CONFIG,
+      id: 42,
+      sdk: stubSdk,
+      patch: { inlineActions },
+    });
+    expect(calls[0]!.monitorUpdateRequest).toEqual({ inlineActions });
   });
 });
