@@ -38,6 +38,7 @@ src/
 │   ├── monitor/        # Monitor commands
 │   │   └── mute/       # Monitor mute commands (list, view, create, update, delete)
 │   ├── auth/           # Auth commands (configure, login, logout, status)
+│   ├── chat/           # AI SRE chats (list, search, view) (experimental: gated + hidden)
 │   ├── cli/            # CLI management (install, uninstall, upgrade)
 │   ├── content/        # Content pack management (experimental: gated + hidden)
 │   │   ├── host/       # Host Explorer (install, view)
@@ -71,6 +72,7 @@ src/
 │   └── gql-codegen.config.ts  # Codegen configuration
 ├── rest/               # REST API layer
 │   ├── generated/      # Auto-generated client (DO NOT EDIT)
+│   ├── chat/           # Traced REST adapter for internal chat endpoints
 │   ├── dashboard/      # Dashboard list/get/create/update/delete wrappers
 │   ├── client.ts       # REST client factory
 │   └── config.yaml     # OpenAPI generator config

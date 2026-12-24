@@ -39,6 +39,39 @@ function looksLikeId(segment: string): boolean {
  */
 const ID_PARENT_SEGMENTS = new Set(["correlation-tags"]);
 
+const REDACTED = "<REDACTED>";
+const CHAT_PATH_PATTERN = /(^|\/)v1\/chats(?:[/?#]|$)/;
+
+/**
+ * Chat ids and search terms are user content: for `/v1/chats[/...]` URLs return
+ * the sanitized URL (no query string, id segment templated as `{id}`) and the
+ * matching span route. Returns null for other URLs, and a fully redacted URL
+ * when a chat-looking URL can't be parsed.
+ */
+function sanitizeChatUrl(url: string): { url: string; route: string } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return CHAT_PATH_PATTERN.test(url)
+      ? { url: REDACTED, route: "/v1/chats" }
+      : null;
+  }
+  const match = /(^|\/)v1\/chats(\/|$)/.exec(parsed.pathname);
+  if (!match) return null;
+  const base = parsed.pathname.slice(
+    0,
+    match.index + (match[1] ?? "").length + "v1/chats".length,
+  );
+  const rest = parsed.pathname.slice(base.length).split("/").filter(Boolean);
+  if (rest.length > 0) rest[0] = "{id}";
+  const templated = [base, ...rest].join("/");
+  return {
+    url: `${parsed.origin}${templated}`,
+    route: ["/v1/chats", ...rest].join("/").replace("{id}", ":id"),
+  };
+}
+
 /**
  * Low-cardinality span name for a request, e.g. "POST /v1/dataset/:id".
  *
@@ -83,15 +116,18 @@ export async function tracedFetch(
         ? input.toString()
         : input.url;
 
+  const chat = sanitizeChatUrl(url);
   const tracer = trace.getTracer(TRACER_NAME, CURRENT_CLI_VERSION);
 
   return tracer.startActiveSpan(
-    spanName ?? defaultSpanName(method, url),
+    chat
+      ? `${method} ${chat.route}`
+      : (spanName ?? defaultSpanName(method, url)),
     {
       kind: SpanKind.CLIENT,
       attributes: {
         [ATTR_HTTP_REQUEST_METHOD]: method,
-        [ATTR_URL_FULL]: url,
+        [ATTR_URL_FULL]: chat ? chat.url : url,
         [ATTR_SERVER_ADDRESS]: serverAddress(url),
       },
     },
