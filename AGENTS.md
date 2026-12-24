@@ -51,6 +51,7 @@ src/
 │   ├── ingest-token/   # Ingest token commands: create, view, list, update, delete (experimental: gated + hidden)
 │   ├── instrumentation/ # OpenTelemetry readiness: audit (CI lint, exit codes) (experimental)
 │   ├── metric/         # Metric commands (list, view)
+│   ├── reference-table/ # Reference-table commands: load start, load view (experimental: gated + hidden)
 │   ├── skill/          # AI agent skill commands (list, view, install, update)
 │   ├── source-dataset/ # Source dataset commands: list, view, create, update, delete (experimental: gated + hidden)
 │   ├── storage-integration/ # Storage integration commands: list, view (experimental: gated + hidden)

@@ -200,6 +200,7 @@ Tests are designed to run in parallel against a shared tenant. Unique prefixes a
 | default           | 10s     | CRUD, read-only, smoke              |
 | `graphRebuild`    | 30s     | Dataset/datastream/monitor creation |
 | `materialization` | 90s     | Poll until queryable/ingested       |
+| `backgroundJobs`  | 300s    | Several server jobs, each awaited   |
 
 Set `retryUntil` poll budgets via `MATERIALIZATION_POLL_TIMEOUT_MS` (80s); keep them below the test timeout.
 
@@ -224,7 +225,7 @@ test(
 Per-test cleanup covers the happy path, but a crashed or killed run can still
 leak resources. The sweeper (`integration/sweep.ts`) deletes leftovers by
 matching the `cli-` name/label prefix, covering every resource type the tests
-create (ingest tokens, datastreams, datasets, skills). Tracked share tables are
+create (ingest tokens, datastreams, datasets, skills, reference tables). Tracked share tables are
 matched by their dataset's label and untracked before the dataset pass, since
 a tracked table's dataset cannot be deleted directly. Tables tracked in the
 last hour are skipped, so a running test keeps its table.
