@@ -10,7 +10,11 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { LocalContext } from "../../context";
-import { detectPlatform, downloadReleaseBinary } from "../../lib/binary";
+import {
+  detectPlatform,
+  downloadReleaseBinary,
+  isPermissionError,
+} from "../../lib/binary";
 import { fetchLatestRelease } from "../../lib/github-release";
 import {
   CURRENT_CLI_VERSION,
@@ -28,14 +32,6 @@ interface UpgradeFlags {
 
 // TODO: Detect npm installs (via postinstall hook) and direct users
 // to `npm update -g observe` instead of self-upgrading.
-
-function isPermissionError(err: unknown): err is NodeJS.ErrnoException {
-  return (
-    err instanceof Error &&
-    ((err as NodeJS.ErrnoException).code === "EACCES" ||
-      (err as NodeJS.ErrnoException).code === "EPERM")
-  );
-}
 
 /**
  * Build an actionable error for the common case where the binary lives in a
