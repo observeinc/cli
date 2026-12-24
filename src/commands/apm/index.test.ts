@@ -10,6 +10,7 @@ import { serviceAlertCommand } from "./service-alert";
 import { serviceHealthCommand } from "./service-health";
 import { serviceMonitorCommand } from "./service-monitor";
 import { servicesCommand } from "./services";
+import { traceLevelGraphCommand } from "./trace-level-graph";
 
 const BIN = join(import.meta.dir, "../../bin.ts");
 
@@ -67,6 +68,11 @@ describe("apm routes", () => {
     expect(isExperimental(serviceAlertCommand)).toBe(true);
     expect(isExperimental(serviceMonitorCommand)).toBe(true);
     expect(isExperimental(apmRoutes)).toBe(false);
+  });
+
+  test("trace-level-graph is experimental inside a visible group", () => {
+    expect(isExperimental(traceLevelGraphCommand)).toBe(true);
+    expect(experimentalNames).toContain("trace-level-graph");
   });
 });
 

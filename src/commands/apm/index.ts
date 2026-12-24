@@ -5,6 +5,7 @@ import { invocationGraphCommand } from "./invocation-graph";
 import { serviceAlertCommand } from "./service-alert";
 import { serviceHealthCommand } from "./service-health";
 import { serviceMonitorCommand } from "./service-monitor";
+import { traceLevelGraphCommand } from "./trace-level-graph";
 
 const serviceRoutes = defineRoutes({
   routes: {
@@ -59,6 +60,7 @@ export const apmRoutes = defineRoutes({
     "service-alert": serviceAlertRoutes,
     "service-monitor": serviceMonitorRoutes,
     "invocation-graph": invocationGraphCommand,
+    "trace-level-graph": traceLevelGraphCommand,
   },
   docs: {
     brief: "Explore APM services, environments, and dependencies",
