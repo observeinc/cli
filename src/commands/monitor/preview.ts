@@ -13,7 +13,7 @@ import {
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
 import { muteStatusWriter } from "../../lib/writer";
-import { parseJsonFile } from "../../lib/parsers";
+import { isPlainObject, parseJsonFile } from "../../lib/parsers";
 import { formatTable, createColumnHelper } from "../../lib/formatters/table";
 import { renderAsCSV } from "../../lib/formatters/csv";
 
@@ -82,16 +82,11 @@ export async function preview(
       readFileImpl(resolve(flags.file)),
       "--file",
     );
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      Array.isArray(parsed)
-    ) {
+    if (!isPlainObject(parsed)) {
       writer.error("--file must contain a JSON object describing a monitor.");
       process.exitCode = 1;
       return;
     }
-    const body = parsed as Record<string, unknown>;
     if (flags.activeAt && (flags.start || flags.end)) {
       writer.error("--active-at cannot be combined with --start or --end.");
       process.exitCode = 1;
@@ -104,10 +99,10 @@ export async function preview(
       config,
       // The server requires a name but ignores it.
       monitorCreateRequest: {
-        ...body,
+        ...parsed,
         name:
-          typeof body.name === "string" && body.name !== ""
-            ? body.name
+          typeof parsed.name === "string" && parsed.name !== ""
+            ? parsed.name
             : "preview",
       } as unknown as MonitorCreateRequest,
       startTime: flags.start,
@@ -226,6 +221,10 @@ export const previewCommand = defineCommand({
       "`monitor create`). The name, description, actions and AI settings are",
       "ignored; a missing name is filled in. With no window flags the window is",
       "the 24 hours before now.",
+      "",
+      "--json prints alerts, evalWindow, evaluationIntervalSeconds and warnings.",
+      "An invalid definition is refused with HTTP 422. An empty result does not",
+      "tell a healthy monitor from an input query that returned no rows.",
       "",
       "Needs the preview API enabled for your account; without it the command",
       "says so.",

@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { Config } from "../../lib/config";
+import {
+  MonitorMuteTargetKind,
+  type MonitorMuteResource,
+} from "../../rest/generated";
 import { ResponseError } from "../../rest/generated/runtime";
 import { FEATURE_NOT_ENABLED_MESSAGE } from "../../lib/format-error";
 import { unmute } from "./unmute";
@@ -16,10 +20,85 @@ const config: Config = {
 const unmuteFn = mock(
   (_p: { config: Config; id: number }): Promise<void> => Promise.resolve(),
 );
-const deps = { loadConfig: () => config, unmuteMonitor: unmuteFn };
+function muteStub(id: string, ...monitorIds: string[]): MonitorMuteResource {
+  return {
+    id,
+    label: `rule ${id}`,
+    target: {
+      kind: MonitorMuteTargetKind.Monitors,
+      monitors: monitorIds.map((monitorId) => ({ id: monitorId })),
+    },
+  } as unknown as MonitorMuteResource;
+}
+
+let mutes: MonitorMuteResource[] = [];
+const listFn = mock((_p: { config: Config; filter?: string }) =>
+  Promise.resolve({
+    monitorMutes: mutes,
+    meta: { totalCount: mutes.length },
+  }),
+);
+const confirmFn = mock((_question: string) => Promise.resolve(true));
+const deps = {
+  loadConfig: () => config,
+  unmuteMonitor: unmuteFn,
+  listMonitorMutes: listFn,
+};
 
 describe("monitor unmute", () => {
-  beforeEach(() => unmuteFn.mockClear());
+  beforeEach(() => {
+    mutes = [];
+    unmuteFn.mockClear();
+    listFn.mockClear();
+    confirmFn.mockClear();
+  });
+
+  test("asks before deleting a rule that targets only this monitor", async () => {
+    mutes = [muteStub("5", "42"), muteStub("6", "42", "43")];
+    const { context } = createMockContext();
+    await unmute.call(context, {}, "42", { ...deps, confirmFn });
+    expect(listFn.mock.calls[0]![0].filter).toBe(
+      "target.monitors.exists(m, m.id == 42)",
+    );
+    expect(confirmFn.mock.calls[0]![0]).toContain('5 ("rule 5")');
+    expect(confirmFn.mock.calls[0]![0]).not.toContain("rule 6");
+    expect(unmuteFn).toHaveBeenCalledTimes(1);
+  });
+
+  test("a declined prompt does not unmute", async () => {
+    mutes = [muteStub("5", "42")];
+    confirmFn.mockImplementationOnce(() => Promise.resolve(false));
+    const { context, stderr, getExitCode } = createMockContext();
+    await unmute.call(context, {}, "42", { ...deps, confirmFn });
+    expect(getExitCode()).toBe(1);
+    expect(stderr.join("")).toContain("cancelled");
+    expect(unmuteFn).not.toHaveBeenCalled();
+  });
+
+  test("without a TTY or --yes it refuses and names --yes", async () => {
+    mutes = [muteStub("5", "42")];
+    const { context, stderr, getExitCode } = createMockContext();
+    await unmute.call(context, {}, "42", deps);
+    expect(getExitCode()).toBe(1);
+    expect(stderr.join("")).toContain("Use --yes");
+    expect(unmuteFn).not.toHaveBeenCalled();
+  });
+
+  test("--yes unmutes without listing the rules", async () => {
+    mutes = [muteStub("5", "42")];
+    const { context } = createMockContext();
+    await unmute.call(context, { yes: true }, "42", deps);
+    expect(listFn).not.toHaveBeenCalled();
+    expect(unmuteFn).toHaveBeenCalledTimes(1);
+  });
+
+  test("does not ask when no rule would be deleted", async () => {
+    mutes = [muteStub("6", "42", "43")];
+    const { context } = createMockContext();
+    await unmute.call(context, {}, "42", { ...deps, confirmFn });
+    expect(confirmFn).not.toHaveBeenCalled();
+    expect(unmuteFn).toHaveBeenCalledTimes(1);
+  });
 
   test("unmutes by numeric ID", async () => {
     const { context, stdout } = createMockContext();

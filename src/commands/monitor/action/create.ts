@@ -7,7 +7,7 @@ import type { MonitorActionCreateRequest } from "../../../rest/generated";
 import { loadConfig } from "../../../lib/config";
 import { formatApiError } from "../../../lib/format-error";
 import { muteStatusWriter } from "../../../lib/writer";
-import { parseJsonFile } from "../../../lib/parsers";
+import { isPlainObject, parseJsonFile } from "../../../lib/parsers";
 import { REDACTED_PLACEHOLDER, findRedactedPaths } from "../monitor-utils";
 
 interface CreateMonitorActionFlags {
@@ -40,29 +40,24 @@ export async function create(
     const raw = readFileImpl(resolve(flags.file));
     const parsed = parseJsonFile<unknown>(raw, "--file");
 
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      Array.isArray(parsed)
-    ) {
+    if (!isPlainObject(parsed)) {
       writer.error("--file must contain a JSON object describing an action.");
       process.exitCode = 1;
       return;
     }
-    const body = parsed as Record<string, unknown>;
-    if (!body.name || typeof body.name !== "string") {
+    if (!parsed.name || typeof parsed.name !== "string") {
       writer.error('--file must contain a "name" field (string).');
       process.exitCode = 1;
       return;
     }
-    if (!body.type || typeof body.type !== "string") {
+    if (!parsed.type || typeof parsed.type !== "string") {
       writer.error(
         '--file must contain a "type" field (Email, Webhook, Slack, PagerDuty).',
       );
       process.exitCode = 1;
       return;
     }
-    const masked = findRedactedPaths(body);
+    const masked = findRedactedPaths(parsed);
     if (masked.length > 0) {
       writer.error(
         `--file holds masked values (${REDACTED_PLACEHOLDER}) at ${masked.join(", ")}. A create cannot save a mask: replace each with the real value.`,
@@ -75,7 +70,7 @@ export async function create(
 
     const created = await createImpl({
       config,
-      body: body as unknown as MonitorActionCreateRequest,
+      body: parsed as unknown as MonitorActionCreateRequest,
     });
 
     if (flags.json) {

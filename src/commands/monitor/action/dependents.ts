@@ -149,6 +149,10 @@ export const dependentsCommand = defineCommand({
     fullDescription: [
       "List what a delete of the action would affect: the monitors that bind it",
       "and the datasets that send their unhealthy notification through it.",
+      "",
+      "Warnings say when dependents are hidden from you, when more pages exist,",
+      "or when the action is the account's default unhealthy-dataset",
+      "notification. With --format csv they go to stderr.",
     ].join("\n"),
   },
 });

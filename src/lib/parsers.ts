@@ -69,3 +69,21 @@ export function parseJsonFile<T>(content: string, flag: string): T {
     );
   }
 }
+
+/** True for a JSON object: not `null`, not an array, not a scalar. */
+export function isPlainObject(
+  value: unknown,
+): value is Record<string, unknown> {
+  return value != null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Build a `--limit` parser for an integer from 1 to `max`. */
+export function makeLimitParser(max: number): (value: string) => number {
+  return (value) => {
+    const num = Number(value);
+    if (!Number.isInteger(num) || num < 1 || num > max) {
+      throw new Error(`Limit must be between 1 and ${max}`);
+    }
+    return num;
+  };
+}

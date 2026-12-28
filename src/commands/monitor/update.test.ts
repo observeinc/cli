@@ -35,11 +35,7 @@ function monitorStub(overrides: Record<string, unknown> = {}): MonitorResource {
 const STUB_FILE = JSON.stringify(monitorStub());
 
 const updateMonitorFn = mock(
-  (_params: { config: Config; id: number }): Promise<void> => Promise.resolve(),
-);
-
-const getMonitorFn = mock(
-  (_params: { config: Config; id: number }): Promise<MonitorResource | null> =>
+  (_params: { config: Config; id: number }): Promise<MonitorResource> =>
     Promise.resolve(monitorStub()),
 );
 
@@ -50,7 +46,6 @@ let update: (typeof import("./update"))["update"];
 const deps = {
   loadConfig: loadConfigFn,
   updateMonitor: updateMonitorFn,
-  getMonitor: getMonitorFn,
   readFile: readFileFn,
 } as Parameters<(typeof import("./update"))["update"]>[2];
 
@@ -68,7 +63,6 @@ afterAll(() => {
 describe("monitor update — ID validation", () => {
   beforeEach(() => {
     updateMonitorFn.mockClear();
-    getMonitorFn.mockClear();
   });
 
   test("non-integer ID exits with code 1 and does not call updateMonitor", async () => {
@@ -103,7 +97,6 @@ describe("monitor update — ID validation", () => {
 describe("monitor update — API forwarding", () => {
   beforeEach(() => {
     updateMonitorFn.mockClear();
-    getMonitorFn.mockClear();
     readFileFn.mockClear();
   });
 
@@ -119,31 +112,6 @@ describe("monitor update — API forwarding", () => {
     expect(updateMonitorFn.mock.calls[0]![0]).toMatchObject({
       id: Number(TEST_MONITOR_ID),
       patch: monitorStub(),
-    });
-  });
-
-  test("does not call getMonitor when --json is not set", async () => {
-    const { context } = createMockContext();
-    await update.call(
-      context,
-      { file: "/monitor.json" },
-      TEST_MONITOR_ID,
-      deps,
-    );
-    expect(getMonitorFn).not.toHaveBeenCalled();
-  });
-
-  test("calls getMonitor with numeric ID when --json is set", async () => {
-    const { context } = createMockContext();
-    await update.call(
-      context,
-      { file: "/monitor.json", json: true },
-      TEST_MONITOR_ID,
-      deps,
-    );
-    expect(getMonitorFn).toHaveBeenCalledTimes(1);
-    expect(getMonitorFn.mock.calls[0]![0]).toMatchObject({
-      id: Number(TEST_MONITOR_ID),
     });
   });
 });
@@ -172,7 +140,6 @@ describe("monitor update — masked values", () => {
 describe("monitor update — output", () => {
   beforeEach(() => {
     updateMonitorFn.mockClear();
-    getMonitorFn.mockClear();
   });
 
   test("prints success message with monitor ID", async () => {
@@ -187,8 +154,8 @@ describe("monitor update — output", () => {
     expect(stdout.join("")).toContain("updated");
   });
 
-  test("--json writes the updated monitor", async () => {
-    getMonitorFn.mockImplementationOnce(() =>
+  test("--json writes the monitor the update returned", async () => {
+    updateMonitorFn.mockImplementationOnce(() =>
       Promise.resolve(monitorStub({ name: "Updated Name" })),
     );
     const { context, stdout } = createMockContext();
@@ -284,25 +251,11 @@ describe("monitor update — error handling", () => {
     expect(getExitCode()).toBe(1);
     expect(stderr.join("")).toContain("--file");
   });
-
-  test("getMonitor returning null after update exits with code 1", async () => {
-    getMonitorFn.mockImplementationOnce(() => Promise.resolve(null));
-    const { context, stderr, getExitCode } = createMockContext();
-    await update.call(
-      context,
-      { file: "/monitor.json", json: true },
-      TEST_MONITOR_ID,
-      deps,
-    );
-    expect(getExitCode()).toBe(1);
-    expect(stderr.join("")).toContain("Error");
-  });
 });
 
 describe("monitor update — --file shape", () => {
   beforeEach(() => {
     updateMonitorFn.mockClear();
-    getMonitorFn.mockClear();
   });
 
   for (const [label, content] of [
@@ -315,7 +268,7 @@ describe("monitor update — --file shape", () => {
   ] as const) {
     test(`${label} exits with code 1 and does not call updateMonitor`, async () => {
       readFileFn.mockImplementationOnce(() => content);
-      const { context, stderr, getExitCode } = createMockContext();
+      const { context, stdout, stderr, getExitCode } = createMockContext();
       await update.call(
         context,
         { file: "/monitor.json" },
@@ -324,6 +277,7 @@ describe("monitor update — --file shape", () => {
       );
       expect(getExitCode()).toBe(1);
       expect(stderr.join("")).toContain("--file must contain a JSON object");
+      expect(stdout.join("")).not.toContain("Updating monitor");
       expect(updateMonitorFn).not.toHaveBeenCalled();
     });
   }

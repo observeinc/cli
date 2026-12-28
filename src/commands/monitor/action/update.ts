@@ -6,7 +6,7 @@ import { updateMonitorAction } from "../../../rest/monitor-action/update-monitor
 import { loadConfig } from "../../../lib/config";
 import { formatApiError } from "../../../lib/format-error";
 import { muteStatusWriter } from "../../../lib/writer";
-import { parseJsonFile } from "../../../lib/parsers";
+import { isPlainObject, parseJsonFile } from "../../../lib/parsers";
 import { parseActionId } from "./action-utils";
 
 interface UpdateMonitorActionFlags {
@@ -42,23 +42,18 @@ export async function update(
     // The file goes whole: the server ignores read-only fields, and a masked
     // header value keeps the value stored for that header.
     const parsed = parseJsonFile<unknown>(raw, "--file");
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      Array.isArray(parsed)
-    ) {
+    if (!isPlainObject(parsed)) {
       writer.error("--file must contain a JSON object describing an action.");
       process.exitCode = 1;
       return;
     }
-    const body = parsed as Record<string, unknown>;
 
     writer.info("Updating monitor action...");
 
     const updated = await updateImpl({
       config,
       id,
-      body: body,
+      body: parsed,
     });
 
     if (flags.json) {

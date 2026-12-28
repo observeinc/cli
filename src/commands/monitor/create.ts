@@ -3,12 +3,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { LocalContext } from "../../context";
 import { createMonitor } from "../../rest/monitor/create-monitor";
-import { getMonitor } from "../../rest/monitor/get-monitor";
 import { MonitorRuleKind } from "../../rest/generated";
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
 import { muteStatusWriter } from "../../lib/writer";
-import { parseMonitorId, parseJsonFile } from "../../lib/parsers";
+import { isPlainObject, parseJsonFile } from "../../lib/parsers";
 import { REDACTED_PLACEHOLDER, findRedactedPaths } from "./monitor-utils";
 
 interface CreateMonitorFlags {
@@ -19,7 +18,6 @@ interface CreateMonitorFlags {
 export interface CreateMonitorDeps {
   loadConfig?: typeof loadConfig;
   createMonitor?: typeof createMonitor;
-  getMonitor?: typeof getMonitor;
   readFile?: (path: string) => string;
 }
 
@@ -31,7 +29,6 @@ export async function create(
   const {
     loadConfig: loadConfigImpl = loadConfig,
     createMonitor: createMonitorImpl = createMonitor,
-    getMonitor: getMonitorImpl = getMonitor,
     readFile: readFileImpl = (p) => readFileSync(p, "utf-8"),
   } = deps;
   const { process, writer: _writer } = this;
@@ -40,10 +37,13 @@ export async function create(
   try {
     const config = loadConfigImpl();
 
-    writer.info("Creating monitor...");
-
     const raw = readFileImpl(resolve(flags.file));
-    const parsed = parseJsonFile<Record<string, unknown>>(raw, "--file");
+    const parsed = parseJsonFile<unknown>(raw, "--file");
+    if (!isPlainObject(parsed)) {
+      writer.error("--file must contain a JSON object.");
+      process.exitCode = 1;
+      return;
+    }
 
     if (!parsed.name || typeof parsed.name !== "string") {
       writer.error('--file must contain a "name" field (string).');
@@ -66,6 +66,8 @@ export async function create(
       return;
     }
 
+    writer.info("Creating monitor...");
+
     const created = await createMonitorImpl({
       config,
       // The body is sent whole; the server ignores the read-only fields of a
@@ -73,21 +75,8 @@ export async function create(
       monitor: parsed,
     });
 
-    let createdId: number;
-    try {
-      createdId = parseMonitorId(created.id);
-    } catch {
-      throw new Error(
-        `Create API returned unexpected monitor ID: "${created.id}"`,
-      );
-    }
-
     if (flags.json) {
-      const result = await getMonitorImpl({ config, id: createdId });
-      if (!result) {
-        throw new Error(`Monitor ${created.id} not found after creation`);
-      }
-      writer.write(JSON.stringify(result, null, 2));
+      writer.write(JSON.stringify(created, null, 2));
       return;
     }
 
@@ -135,6 +124,16 @@ export const createCommand = defineCommand({
       "create cannot save a mask, so put the real value in.",
       "",
       "Full schema reference: https://developer.observeinc.com/#model/monitorcreaterequest",
+      "An invalid definition is refused with HTTP 422, naming the rule it broke.",
+      "",
+      "Example file:",
+      '  {"name":"Checkout error count","ruleKind":"Count","lookbackSeconds":300,',
+      '   "inputQuery":{"outputStage":"main","stages":[{"id":"main",',
+      '     "input":[{"inputName":"events",',
+      '       "datasetPath":"Default.kubernetes/Container Logs"}],',
+      '     "pipeline":"filter contains(body, \\"checkout failed\\")"}]},',
+      '   "rules":[{"level":"Error","triggerComparisons":[',
+      '     {"compareFn":"Greater","compareValue":"10","valueType":"Int64"}]}]}',
     ].join("\n"),
   },
 });

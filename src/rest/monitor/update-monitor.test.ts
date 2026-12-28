@@ -42,7 +42,7 @@ describe("updateMonitor", () => {
   beforeEach(() => {
     calls = [];
     updateMonitorFn.mockClear();
-    respond = () => Promise.resolve();
+    respond = () => Promise.resolve({ id: "42" });
   });
 
   test("sends the id as a string and does not leak config or sdk", async () => {
@@ -55,6 +55,16 @@ describe("updateMonitor", () => {
     expect(calls[0]!.id).toBe("42");
     const body = calls[0]!.monitorUpdateRequest as Record<string, unknown>;
     expect(body).toEqual({ name: "n" });
+  });
+
+  test("returns the updated monitor", async () => {
+    const result = await updateMonitor({
+      config: CONFIG,
+      id: 42,
+      sdk: stubSdk,
+      patch: { name: "n" },
+    });
+    expect(result.id).toBe("42");
   });
 
   test("the patch is sent with the version header", async () => {

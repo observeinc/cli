@@ -262,3 +262,13 @@ describe("monitor list — error handling", () => {
     expect(stderr.join("")).toContain("Error");
   });
 });
+
+describe("monitor list — flag aliases", () => {
+  test("-l is --limit, as in monitor action list", async () => {
+    const { listCommand } = await import("./list.ts");
+    const { listCommand: actionListCommand } = await import("./action/list.ts");
+    for (const command of [listCommand, actionListCommand]) {
+      expect(JSON.stringify(command)).toContain('"l":"limit"');
+    }
+  });
+});

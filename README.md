@@ -95,8 +95,8 @@ is no legacy shape or fallback. On a tenant without it, `list`, `view`,
 `create`, `update`, `delete`, `enable` and `disable` print `The versioned monitor
 API is not enabled for this tenant.`; `preview`, `unmute` and the `action`
 commands print the generic not-enabled message. They stay experimental until the
-versioned API is on for every tenant. Flags, example files and error cases are
-in [docs/monitor.md](docs/monitor.md). `monitor mute` is not experimental.
+versioned API is on for every tenant. Run `observe monitor <command> --help` for
+flags, example files and error cases. `monitor mute` is not experimental.
 
 | Command                             | Description                                                    |
 | ----------------------------------- | -------------------------------------------------------------- |

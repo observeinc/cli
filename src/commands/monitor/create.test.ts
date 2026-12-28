@@ -43,11 +43,6 @@ const createMonitorFn = mock(
     Promise.resolve(monitorStub()),
 );
 
-const getMonitorFn = mock(
-  (_params: { config: Config; id: number }): Promise<MonitorResource | null> =>
-    Promise.resolve(monitorStub()),
-);
-
 const readFileFn = mock((_path: string): string => STUB_CREATE_FILE);
 
 let create: (typeof import("./create"))["create"];
@@ -55,7 +50,6 @@ let create: (typeof import("./create"))["create"];
 const deps = {
   loadConfig: loadConfigFn,
   createMonitor: createMonitorFn,
-  getMonitor: getMonitorFn,
   readFile: readFileFn,
 } as Parameters<(typeof import("./create"))["create"]>[1];
 
@@ -73,7 +67,6 @@ afterAll(() => {
 describe("monitor create — API forwarding", () => {
   beforeEach(() => {
     createMonitorFn.mockClear();
-    getMonitorFn.mockClear();
     readFileFn.mockClear();
     loadConfigFn.mockClear();
   });
@@ -98,7 +91,6 @@ describe("monitor create — API forwarding", () => {
 describe("monitor create — output", () => {
   beforeEach(() => {
     createMonitorFn.mockClear();
-    getMonitorFn.mockClear();
     readFileFn.mockClear();
   });
 
@@ -112,19 +104,14 @@ describe("monitor create — output", () => {
     expect(stdout.join("")).toContain("created");
   });
 
-  test("--json fetches and writes the full created monitor", async () => {
+  test("--json writes the monitor the create returned", async () => {
     createMonitorFn.mockImplementationOnce(() =>
-      Promise.resolve(monitorStub({ id: "99001" })),
-    );
-    getMonitorFn.mockImplementationOnce(() =>
-      Promise.resolve(monitorStub({ id: "99001", name: "My Monitor" })),
+      Promise.resolve(monitorStub({ id: "99001", name: "Saved Name" })),
     );
     const { context, stdout } = createMockContext();
     await create.call(context, { file: "/monitor.json", json: true }, deps);
-    expect(getMonitorFn).toHaveBeenCalledTimes(1);
-    expect(getMonitorFn.mock.calls[0]![0]).toMatchObject({ id: 99001 });
     const result = JSON.parse(stdout.join("")) as MonitorResource;
-    expect(result).toMatchObject({ id: "99001", name: "My Monitor" });
+    expect(result).toMatchObject({ id: "99001", name: "Saved Name" });
   });
 });
 
@@ -183,10 +170,30 @@ describe("monitor create — file validation", () => {
   });
 });
 
+describe("monitor create — --file shape", () => {
+  beforeEach(() => createMonitorFn.mockClear());
+
+  for (const [label, content] of [
+    ["an array", "[]"],
+    ["null", "null"],
+    ["a string", '"abc"'],
+    ["a number", "5"],
+  ] as const) {
+    test(`${label} exits with code 1 and does not call createMonitor`, async () => {
+      readFileFn.mockImplementationOnce(() => content);
+      const { context, stdout, stderr, getExitCode } = createMockContext();
+      await create.call(context, { file: "/monitor.json" }, deps);
+      expect(getExitCode()).toBe(1);
+      expect(stderr.join("")).toContain("--file must contain a JSON object");
+      expect(stdout.join("")).not.toContain("Creating monitor");
+      expect(createMonitorFn).not.toHaveBeenCalled();
+    });
+  }
+});
+
 describe("monitor create — error handling", () => {
   beforeEach(() => {
     createMonitorFn.mockClear();
-    getMonitorFn.mockClear();
     readFileFn.mockClear();
     loadConfigFn.mockClear();
   });
@@ -231,27 +238,6 @@ describe("monitor create — error handling", () => {
     });
     const { context, stderr, getExitCode } = createMockContext();
     await create.call(context, { file: "/monitor.json" }, deps);
-    expect(getExitCode()).toBe(1);
-    expect(stderr.join("")).toContain("Error");
-  });
-
-  test("createMonitor returning invalid id exits with code 1", async () => {
-    createMonitorFn.mockImplementationOnce(() =>
-      Promise.resolve({ id: undefined } as unknown as MonitorResource),
-    );
-    const { context, stderr, getExitCode } = createMockContext();
-    await create.call(context, { file: "/monitor.json" }, deps);
-    expect(getExitCode()).toBe(1);
-    expect(stderr.join("")).toContain("Error");
-  });
-
-  test("getMonitor returning null after create exits with code 1", async () => {
-    createMonitorFn.mockImplementationOnce(() =>
-      Promise.resolve(monitorStub({ id: "99001" })),
-    );
-    getMonitorFn.mockImplementationOnce(() => Promise.resolve(null));
-    const { context, stderr, getExitCode } = createMockContext();
-    await create.call(context, { file: "/monitor.json", json: true }, deps);
     expect(getExitCode()).toBe(1);
     expect(stderr.join("")).toContain("Error");
   });

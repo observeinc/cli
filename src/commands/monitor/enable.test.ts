@@ -36,11 +36,7 @@ const updateMonitorFn = mock(
     config: Config;
     id: number;
     patch: Record<string, unknown>;
-  }): Promise<void> => Promise.resolve(),
-);
-
-const getMonitorFn = mock(
-  (_params: { config: Config; id: number }): Promise<MonitorResource | null> =>
+  }): Promise<MonitorResource> =>
     Promise.resolve(monitorStub({ disabled: false })),
 );
 
@@ -49,7 +45,6 @@ let enable: (typeof import("./enable"))["enable"];
 const deps = {
   loadConfig: loadConfigFn,
   updateMonitor: updateMonitorFn,
-  getMonitor: getMonitorFn,
 } as Parameters<(typeof import("./enable"))["enable"]>[2];
 
 suppressAnsiColor();
@@ -66,7 +61,6 @@ afterAll(() => {
 describe("monitor enable — ID validation", () => {
   beforeEach(() => {
     updateMonitorFn.mockClear();
-    getMonitorFn.mockClear();
   });
 
   test("ID exceeding MAX_SAFE_INTEGER exits with code 1", async () => {
@@ -96,7 +90,6 @@ describe("monitor enable — ID validation", () => {
 describe("monitor enable — API forwarding", () => {
   beforeEach(() => {
     updateMonitorFn.mockClear();
-    getMonitorFn.mockClear();
   });
 
   test("calls updateMonitor with disabled: false and the correct numeric ID", async () => {
@@ -108,27 +101,11 @@ describe("monitor enable — API forwarding", () => {
       patch: { disabled: false },
     });
   });
-
-  test("does not call getMonitor when --json is not set", async () => {
-    const { context } = createMockContext();
-    await enable.call(context, {}, TEST_MONITOR_ID, deps);
-    expect(getMonitorFn).not.toHaveBeenCalled();
-  });
-
-  test("calls getMonitor with numeric ID when --json is set", async () => {
-    const { context } = createMockContext();
-    await enable.call(context, { json: true }, TEST_MONITOR_ID, deps);
-    expect(getMonitorFn).toHaveBeenCalledTimes(1);
-    expect(getMonitorFn.mock.calls[0]![0]).toMatchObject({
-      id: Number(TEST_MONITOR_ID),
-    });
-  });
 });
 
 describe("monitor enable — output", () => {
   beforeEach(() => {
     updateMonitorFn.mockClear();
-    getMonitorFn.mockClear();
   });
 
   test("prints success message with monitor ID", async () => {
@@ -138,10 +115,7 @@ describe("monitor enable — output", () => {
     expect(stdout.join("")).toContain("enabled");
   });
 
-  test("JSON output contains monitor with disabled: false", async () => {
-    getMonitorFn.mockImplementationOnce(() =>
-      Promise.resolve(monitorStub({ disabled: false })),
-    );
+  test("--json prints the monitor the write returned, disabled: false", async () => {
     const { context, stdout } = createMockContext();
     await enable.call(context, { json: true }, TEST_MONITOR_ID, deps);
     const result = JSON.parse(stdout.join("")) as MonitorResource;
@@ -156,7 +130,6 @@ describe("monitor enable — output", () => {
 describe("monitor enable — error handling", () => {
   beforeEach(() => {
     updateMonitorFn.mockClear();
-    getMonitorFn.mockClear();
     loadConfigFn.mockClear();
   });
 
@@ -176,14 +149,6 @@ describe("monitor enable — error handling", () => {
     );
     const { context, stderr, getExitCode } = createMockContext();
     await enable.call(context, {}, TEST_MONITOR_ID, deps);
-    expect(getExitCode()).toBe(1);
-    expect(stderr.join("")).toContain("Error");
-  });
-
-  test("getMonitor returning null after enable exits with code 1", async () => {
-    getMonitorFn.mockImplementationOnce(() => Promise.resolve(null));
-    const { context, stderr, getExitCode } = createMockContext();
-    await enable.call(context, { json: true }, TEST_MONITOR_ID, deps);
     expect(getExitCode()).toBe(1);
     expect(stderr.join("")).toContain("Error");
   });

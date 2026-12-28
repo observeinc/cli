@@ -12,6 +12,7 @@ import { formatApiError } from "../../../lib/format-error";
 import { muteStatusWriter } from "../../../lib/writer";
 import {
   makeFieldListParser,
+  makeLimitParser,
   makeSortFieldParser,
   parseNonNegativeInt,
 } from "../../../lib/parsers";
@@ -137,14 +138,6 @@ export async function list(
 const MAX_LIMIT = 1000;
 const DEFAULT_LIMIT = 200;
 
-function parseLimit(value: string): number {
-  const num = Number(value);
-  if (isNaN(num) || num < 1 || num > MAX_LIMIT) {
-    throw new Error(`Limit must be between 1 and ${MAX_LIMIT}`);
-  }
-  return num;
-}
-
 const VALID_TYPES = Object.values(MonitorActionType);
 
 function parseType(value: string): MonitorActionType {
@@ -176,7 +169,7 @@ export const listCommand = defineCommand({
       },
       limit: {
         kind: "parsed",
-        parse: parseLimit,
+        parse: makeLimitParser(MAX_LIMIT),
         brief: `Maximum number of actions to return (1-${MAX_LIMIT})`,
         default: String(DEFAULT_LIMIT),
       },
