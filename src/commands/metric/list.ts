@@ -1,33 +1,25 @@
-import { defineCommand } from "../../lib/stricli-wrappers";
 import chalk from "chalk";
-import type { LocalContext } from "../../context";
 import { listMetrics, type MetricMatch } from "../../rest/metric/list-metrics";
+import { MetricStatus, MetricType } from "../../rest/generated";
 import {
   celFuzzyContains,
   celHasCorrelationTag,
   combineFilters,
 } from "../../lib/cel";
 import { loadConfig } from "../../lib/config";
-import { formatApiError } from "../../lib/format-error";
-import { muteStatusWriter } from "../../lib/writer";
-import { parseNonNegativeInt } from "../../lib/parsers";
 import {
-  formatTable,
-  createColumnHelper,
-  type ColumnDef,
-} from "../../lib/formatters/table";
-import { renderAsCSV } from "../../lib/formatters/csv";
+  createListRunner,
+  defineListCommand,
+  type ColumnSpec,
+  type ListCommandSpec,
+  type ListKitFlags,
+  type ListPage,
+} from "../../lib/list-command";
 
-type OutputFormat = "json" | "csv";
-
-interface ListMetricsFlags {
+interface ListMetricsFlags extends ListKitFlags {
   match: string;
   correlationTagKey?: string;
   correlationTagValue?: string;
-  limit: number;
-  offset?: number;
-  format?: OutputFormat;
-  json?: boolean;
   fields?: FieldName[];
 }
 
@@ -60,39 +52,48 @@ type FieldName = (typeof AVAILABLE_FIELDS)[number];
 
 const DEFAULT_FIELDS: FieldName[] = ["datasetId", "name", "type"];
 
-const columns = createColumnHelper<MetricMatch>();
-
-const FIELD_COLUMNS: Record<FieldName, ColumnDef<MetricMatch>> = {
-  name: columns.accessor((row) => row.metric.name, {
-    header: "NAME",
-  }),
-  datasetId: columns.accessor((row) => row.datasetId, {
+/** The columns `--fields` can pick; they also give the header of an empty csv. */
+const COLUMNS: ColumnSpec<MetricMatch>[] = [
+  { key: "name", header: "NAME", value: (row) => row.metric.name },
+  {
+    key: "datasetId",
     header: "DATASET ID",
-    format: (value) => chalk.cyan(value),
-  }),
-  nameWithPath: columns.accessor((row) => row.metric.nameWithPath, {
+    value: (row) => row.datasetId,
+    table: { format: (value: string) => chalk.cyan(value) },
+  },
+  {
+    key: "nameWithPath",
     header: "PATH",
-  }),
-  description: columns.accessor((row) => row.metric.description, {
+    value: (row) => row.metric.nameWithPath,
+  },
+  {
+    key: "description",
     header: "DESCRIPTION",
-    flex: true,
-  }),
-  type: columns.accessor((row) => row.metric.type, {
+    value: (row) => row.metric.description,
+    table: { flex: true },
+  },
+  {
+    key: "type",
     header: "TYPE",
-
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-    format: (value) => (value ? chalk.blue(value) : chalk.dim("-")),
-  }),
-  unit: columns.accessor((row) => row.metric.unit || "-", {
-    header: "UNIT",
-  }),
-  aggregate: columns.accessor((row) => row.metric.aggregate, {
+    value: (row) => row.metric.type,
+    table: {
+      format: (value: MetricType | "") =>
+        value ? chalk.blue(value) : chalk.dim("-"),
+    },
+  },
+  { key: "unit", header: "UNIT", value: (row) => row.metric.unit || "-" },
+  {
+    key: "aggregate",
     header: "AGGREGATE",
-  }),
-  rollup: columns.accessor((row) => row.metric.rollup, {
-    header: "ROLLUP",
-  }),
-};
+    value: (row) => row.metric.aggregate,
+  },
+  { key: "rollup", header: "ROLLUP", value: (row) => row.metric.rollup },
+];
+
+/** `numSearched` from the response; -1 means the API did not say. */
+interface MetricEnvelope {
+  numSearched: number;
+}
 
 // Backends are injected via the optional `deps` parameter so tests can swap
 // in stubs without using `mock.module`, which is process-global in bun and
@@ -102,101 +103,44 @@ export interface ListMetricsDeps {
   listMetrics?: typeof listMetrics;
 }
 
-export async function list(
-  this: LocalContext,
-  flags: ListMetricsFlags,
-  deps: ListMetricsDeps = {},
-): Promise<void> {
-  const {
-    loadConfig: loadConfigImpl = loadConfig,
-    listMetrics: listRest = listMetrics,
-  } = deps;
-  const { process, writer: _writer } = this;
+const DEFAULT_DEPS: Required<ListMetricsDeps> = { loadConfig, listMetrics };
 
-  const format = flags.json ? ("json" as const) : flags.format;
-  const writer = muteStatusWriter(_writer, {
-    muted: format === "json" || format === "csv",
+async function fetchPage(
+  query: { limit: number; announce: () => void },
+  flags: ListMetricsFlags,
+  deps: Required<ListMetricsDeps>,
+): Promise<ListPage<MetricMatch, MetricEnvelope>> {
+  const config = deps.loadConfig();
+  query.announce();
+
+  const correlationTagKey = flags.correlationTagKey;
+  const correlationTagValue = flags.correlationTagValue;
+
+  // Assemble the CEL filter here so the REST helper stays a thin wrapper:
+  // a case-insensitive substring on `name` AND'd with an optional
+  // `hasCorrelationTag()` predicate.
+  const filter = combineFilters([
+    flags.match !== "" ? celFuzzyContains("name", flags.match) : undefined,
+    correlationTagKey != null && correlationTagValue != null
+      ? celHasCorrelationTag(correlationTagKey, correlationTagValue)
+      : undefined,
+  ]);
+  const response = await deps.listMetrics({
+    config,
+    filter,
+    limit: query.limit,
+    // Left out of the request when --offset is not given.
+    offset: flags.offset,
   });
 
-  try {
-    validateMetricFlags(flags);
-
-    const config = loadConfigImpl();
-
-    writer.info("Searching metrics...");
-
-    const correlationTagKey = flags.correlationTagKey;
-    const correlationTagValue = flags.correlationTagValue;
-
-    // Assemble the CEL filter here so the REST helper stays a thin wrapper:
-    // a case-insensitive substring on `name` AND'd with an optional
-    // `hasCorrelationTag()` predicate.
-    const filter = combineFilters([
-      flags.match !== "" ? celFuzzyContains("name", flags.match) : undefined,
-      correlationTagKey != null && correlationTagValue != null
-        ? celHasCorrelationTag(correlationTagKey, correlationTagValue)
-        : undefined,
-    ]);
-    const response = await listRest({
-      config,
-      filter,
-      limit: flags.limit,
-      offset: flags.offset,
-    });
-    const metrics: MetricMatch[] = response.matches;
-    const totalCount = Number(response.numSearched);
-
-    const fieldNames = flags.fields ?? DEFAULT_FIELDS;
-
-    if (format === "json") {
-      writer.write(JSON.stringify(metrics, null, 2));
-      return;
-    }
-
-    if (format === "csv") {
-      writer.write(renderAsCSV(metrics));
-      return;
-    }
-
-    if (metrics.length === 0) {
-      writer.warn("No metrics found.");
-      return;
-    }
-
-    // `numSearched: "-1"` signals "unknown" since the REST endpoint doesn't
-    // report a searched-population count.
-    const summary =
-      totalCount >= 0
-        ? `Found ${metrics.length} metric(s) (${totalCount} searched):\n`
-        : `Found ${metrics.length} metric(s):\n`;
-    writer.write(chalk.green(summary));
-
-    const cols = fieldNames.map((field) => FIELD_COLUMNS[field]);
-    writer.write(formatTable(metrics, cols));
-
-    if (metrics.length === flags.limit) {
-      const nextOffset = (flags.offset ?? 0) + flags.limit;
-      writer.info(
-        `\nMore results may be available. Use --offset ${nextOffset} to see the next page.`,
-      );
-    }
-  } catch (error) {
-    writer.error(`Error: ${await formatApiError(error)}`);
-    process.exitCode = 1;
-  }
+  return {
+    rows: response.matches,
+    envelope: { numSearched: Number(response.numSearched) },
+  };
 }
 
 const MAX_LIMIT = 1000;
-const MIN_LIMIT = 1;
 const DEFAULT_LIMIT = 100;
-
-function parseLimit(value: string): number {
-  const num = Number(value);
-  if (isNaN(num) || num < MIN_LIMIT || num > MAX_LIMIT) {
-    throw new Error(`Limit must be between ${MIN_LIMIT} and ${MAX_LIMIT}`);
-  }
-  return num;
-}
 
 function parseFields(value: string): FieldName[] {
   const fields = value.split(",").map((f) => f.trim()) as FieldName[];
@@ -210,70 +154,86 @@ function parseFields(value: string): FieldName[] {
   return fields;
 }
 
-export const listCommand = defineCommand({
-  loader: async () => list,
-  parameters: {
-    positional: {
-      kind: "tuple",
-      parameters: [],
+const spec: ListCommandSpec<
+  MetricMatch,
+  ListMetricsFlags,
+  Required<ListMetricsDeps>,
+  MetricEnvelope
+> = {
+  noun: "metric",
+  status: "Searching metrics...",
+  columns: COLUMNS,
+  tableKeys: (flags) => flags.fields ?? DEFAULT_FIELDS,
+  validate: validateMetricFlags,
+  // `numSearched: "-1"` signals "unknown" since the REST endpoint doesn't
+  // report a searched-population count.
+  summary: ({ rows, page }) => {
+    const searched = page.envelope?.numSearched ?? -1;
+    return chalk.green(
+      searched >= 0
+        ? `Found ${rows.length} metric(s) (${searched} searched):\n`
+        : `Found ${rows.length} metric(s):\n`,
+    );
+  },
+  exampleEnvelope: (rows) => ({ numSearched: rows.length }),
+  flags: {
+    match: {
+      kind: "parsed",
+      parse: String,
+      brief: "Search metrics by name",
+      default: "",
     },
-    flags: {
-      match: {
-        kind: "parsed",
-        parse: String,
-        brief: "Search metrics by name",
-        default: "",
-      },
-      correlationTagKey: {
-        kind: "parsed",
-        parse: String,
-        brief:
-          "Filter metrics by correlation tag key (must be paired with --correlation-tag-value)",
-        optional: true,
-      },
-      correlationTagValue: {
-        kind: "parsed",
-        parse: String,
-        brief:
-          "Filter metrics by correlation tag value (requires --correlation-tag-key)",
-        optional: true,
-      },
-      limit: {
-        kind: "parsed",
-        parse: parseLimit,
-        brief: `Maximum number of metrics to return (${MIN_LIMIT}-${MAX_LIMIT})`,
-        default: String(DEFAULT_LIMIT),
-      },
-      offset: {
-        kind: "parsed",
-        parse: parseNonNegativeInt,
-        brief: "Offset for pagination (skip this many results)",
-        optional: true,
-      },
-      format: {
-        kind: "enum",
-        values: ["json", "csv"],
-        brief: "Output format (json, csv)",
-        optional: true,
-      },
-      json: {
-        kind: "boolean",
-        brief: "Output as JSON (shorthand for --format=json)",
-        optional: true,
-      },
-      fields: {
-        kind: "parsed",
-        parse: parseFields,
-        brief: `Comma-separated list of fields to display (${AVAILABLE_FIELDS.join(", ")})`,
-        optional: true,
-      },
+    correlationTagKey: {
+      kind: "parsed",
+      parse: String,
+      brief:
+        "Filter metrics by correlation tag key (must be paired with --correlation-tag-value)",
+      optional: true,
     },
-    aliases: {
-      m: "match",
-      l: "limit",
+    correlationTagValue: {
+      kind: "parsed",
+      parse: String,
+      brief:
+        "Filter metrics by correlation tag value (requires --correlation-tag-key)",
+      optional: true,
+    },
+    fields: {
+      kind: "parsed",
+      parse: parseFields,
+      brief: `Comma-separated list of fields to display (${AVAILABLE_FIELDS.join(", ")})`,
+      optional: true,
     },
   },
+  aliases: {
+    m: "match",
+  },
+  exampleRow: {
+    datasetId: "41000401",
+    metric: {
+      name: "http_requests_total",
+      nameWithPath: "http_requests_total (Metrics/HTTP)",
+      description: "Requests served",
+      type: MetricType.CumulativeCounter,
+      unit: "",
+      aggregate: "sum",
+      rollup: "rate",
+      state: MetricStatus.Active,
+      interval: null,
+      userDefined: false,
+    },
+  },
+  paginate: "offset",
+  defaultLimit: DEFAULT_LIMIT,
+  maxLimit: MAX_LIMIT,
+  // Kept: `--limit 1.5` was never rejected locally.
+  allowFractionalLimit: true,
+  deps: DEFAULT_DEPS,
+  fetchPage,
   docs: {
     brief: "Search and list metrics in Observe",
   },
-});
+};
+
+export const list = createListRunner(spec);
+
+export const listCommand = defineListCommand(spec);

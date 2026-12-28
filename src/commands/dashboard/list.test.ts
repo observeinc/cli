@@ -296,3 +296,678 @@ describe("dashboard list — error handling", () => {
     expect(stderr.join("")).toContain("upstream unavailable");
   });
 });
+
+describe("dashboard list — machine-readable output", () => {
+  test("csv ends with exactly one LF", async () => {
+    const { context, stdout } = createMockContext();
+    await list.call(context, { limit: 100, format: "csv" }, deps);
+    const out = stdout.join("");
+    expect(out.endsWith("\n")).toBe(true);
+    expect(out.endsWith("\n\n")).toBe(false);
+    expect(out.split("\n")).toHaveLength(3);
+  });
+
+  test("an empty csv result is the header row", async () => {
+    listDashboardsFn.mockImplementationOnce((args: ListArgs) => {
+      lastListArgs = args;
+      return Promise.resolve(listEnvelope([]));
+    });
+    const { context, stdout } = createMockContext();
+    await list.call(context, { limit: 100, format: "csv" }, deps);
+    expect(stdout.join("")).toBe(
+      "id,name,description,visibility,createdAt,updatedAt\n",
+    );
+  });
+
+  test("the next-page hint goes to stderr in json", async () => {
+    listDashboardsFn.mockImplementationOnce((args: ListArgs) => {
+      lastListArgs = args;
+      return Promise.resolve(
+        listEnvelope([dashboardStub({ id: "1" }), dashboardStub({ id: "2" })], {
+          totalCount: 10,
+        }),
+      );
+    });
+    const { context, stdout, stderr } = createMockContext();
+    await list.call(context, { limit: 2, json: true }, deps);
+    expect(stdout.join("")).not.toContain("More results");
+    expect(stderr.join("")).toBe(
+      "More results may be available. Use --offset 2 to see the next page.\n",
+    );
+  });
+
+  test("an offset past the end prints an empty result and exits 0", async () => {
+    listDashboardsFn.mockImplementationOnce((args: ListArgs) => {
+      lastListArgs = args;
+      return Promise.resolve(listEnvelope([], { totalCount: 5 }));
+    });
+    const { context, stdout, stderr, getExitCode } = createMockContext();
+    await list.call(context, { limit: 10, offset: 50, json: true }, deps);
+    expect(stdout.join("")).toBe("[]\n");
+    expect(stderr.join("")).toBe(
+      "Offset 50 is past the end of the results (5 total).\n",
+    );
+    expect(getExitCode()).toBeUndefined();
+  });
+});
+
+interface LegacyScenario {
+  name: string;
+  flags: Record<string, unknown>;
+  response?: unknown;
+  error?: string;
+  configError?: string;
+  expected: { stdout: string; stderr: string; exitCode?: number };
+}
+
+// Output of the command before it moved onto the list kit, for the same stubs.
+// The table is unchanged apart from the past-the-end hint. Json is unchanged.
+// Csv differs only by the missing trailing blank line and the header of an
+// empty result. Hints in json and csv are on stderr.
+const DASHBOARD_SCENARIOS: LegacyScenario[] = [
+  {
+    name: "table: normal",
+    flags: {},
+    expected: {
+      stdout:
+        "Fetching dashboards...\nFound 1 dashboard(s) (1 total):\n\nID      NAME    VISIBILITY  UPDATED\n--------------------------------------------------\n1       db-1    Listed      2026-01-02T00:00:00Z\n\n",
+      stderr: "",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+          extra: "x",
+        },
+      ],
+      meta: {
+        totalCount: 1,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "table: sparse csv",
+    flags: {},
+    expected: {
+      stdout:
+        "Fetching dashboards...\nFound 2 dashboard(s) (2 total):\n\nID      NAME    VISIBILITY  UPDATED\n--------------------------------------------------\n1       db-1    Listed      2026-01-02T00:00:00Z\n2       db-2    Listed      2026-01-02T00:00:00Z\n\n",
+      stderr: "",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+        },
+        {
+          id: "2",
+          name: "db-2",
+          description: "late",
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+          opalVersion: "v1",
+        },
+      ],
+      meta: {
+        totalCount: 2,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "table: full",
+    flags: {
+      limit: 2,
+    },
+    expected: {
+      stdout:
+        "Fetching dashboards...\nFound 2 dashboard(s) (9 total):\n\nID      NAME    VISIBILITY  UPDATED\n--------------------------------------------------\n1       db-1    Listed      2026-01-02T00:00:00Z\n2       db-2    Listed      2026-01-02T00:00:00Z\n\n\nMore results may be available. Use --offset 2 to see the next page.\n",
+      stderr: "",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+        },
+        {
+          id: "2",
+          name: "db-2",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+        },
+      ],
+      meta: {
+        totalCount: 9,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "table: full exact total",
+    flags: {
+      limit: 2,
+    },
+    expected: {
+      stdout:
+        "Fetching dashboards...\nFound 2 dashboard(s) (2 total):\n\nID      NAME    VISIBILITY  UPDATED\n--------------------------------------------------\n1       db-1    Listed      2026-01-02T00:00:00Z\n2       db-2    Listed      2026-01-02T00:00:00Z\n\n\nMore results may be available. Use --offset 2 to see the next page.\n",
+      stderr: "",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+        },
+        {
+          id: "2",
+          name: "db-2",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+        },
+      ],
+      meta: {
+        totalCount: 2,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "table: short known total offset2",
+    flags: {
+      offset: 2,
+    },
+    expected: {
+      stdout:
+        "Fetching dashboards...\nFound 1 dashboard(s) (9 total):\n\nID      NAME    VISIBILITY  UPDATED\n--------------------------------------------------\n1       db-1    Listed      2026-01-02T00:00:00Z\n\n",
+      stderr: "",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+        },
+      ],
+      meta: {
+        totalCount: 9,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "table: omitted full",
+    flags: {
+      limit: 2,
+    },
+    expected: {
+      stdout:
+        "Fetching dashboards...\nFound 1 dashboard(s) (9 total):\n\nID      NAME    VISIBILITY  UPDATED\n--------------------------------------------------\n1       db-1    Listed      2026-01-02T00:00:00Z\n\n\nMore results may be available. Use --offset 2 to see the next page.\n",
+      stderr: "\u2717 Dashboard 9 omitted (PermissionDenied): no\n",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+        },
+      ],
+      meta: {
+        totalCount: 9,
+      },
+      errors: [
+        {
+          id: "9",
+          type: "PermissionDenied",
+          message: "no",
+        },
+      ],
+    },
+  },
+  {
+    name: "table: omitted short",
+    flags: {
+      limit: 10,
+      offset: 2,
+    },
+    expected: {
+      stdout:
+        "Fetching dashboards...\nFound 1 dashboard(s) (9 total):\n\nID      NAME    VISIBILITY  UPDATED\n--------------------------------------------------\n1       db-1    Listed      2026-01-02T00:00:00Z\n\n",
+      stderr: "\u2717 Dashboard 9 omitted (PermissionDenied): no\n",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+        },
+      ],
+      meta: {
+        totalCount: 9,
+      },
+      errors: [
+        {
+          id: "9",
+          type: "PermissionDenied",
+          message: "no",
+        },
+      ],
+    },
+  },
+  {
+    name: "table: unknown total",
+    flags: {},
+    expected: {
+      stdout:
+        "Fetching dashboards...\nFound 1 dashboard(s):\n\nID      NAME    VISIBILITY  UPDATED\n--------------------------------------------------\n1       db-1    Listed      2026-01-02T00:00:00Z\n\n",
+      stderr: "",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+        },
+      ],
+      meta: {
+        totalCount: -1,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "table: empty",
+    flags: {},
+    expected: {
+      stdout: "Fetching dashboards...\n\u26a0 No dashboards found.\n",
+      stderr: "",
+    },
+    response: {
+      dashboards: [],
+      meta: {
+        totalCount: 0,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "table: past end",
+    flags: {
+      offset: 50,
+    },
+    expected: {
+      stdout:
+        "Fetching dashboards...\n\u26a0 No dashboards found.\n\nOffset 50 is past the end of the results (5 total).\n",
+      stderr: "",
+    },
+    response: {
+      dashboards: [],
+      meta: {
+        totalCount: 5,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "table: config fail",
+    flags: {},
+    expected: {
+      stdout: "",
+      stderr: "\u2717 Error: no config\n",
+      exitCode: 1,
+    },
+    configError: "no config",
+  },
+  {
+    name: "table: request fail",
+    flags: {},
+    expected: {
+      stdout: "Fetching dashboards...\n",
+      stderr: "\u2717 Error: boom\n",
+      exitCode: 1,
+    },
+    error: "boom",
+  },
+  {
+    name: "json: normal",
+    flags: {
+      format: "json",
+    },
+    expected: {
+      stdout:
+        '[\n  {\n    "id": "1",\n    "name": "db-1",\n    "description": null,\n    "visibility": "Listed",\n    "createdAt": "2026-01-01T00:00:00Z",\n    "updatedAt": "2026-01-02T00:00:00Z",\n    "extra": "x"\n  }\n]\n',
+      stderr: "",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+          extra: "x",
+        },
+      ],
+      meta: {
+        totalCount: 1,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "json: short known total offset2",
+    flags: {
+      offset: 2,
+      format: "json",
+    },
+    expected: {
+      stdout:
+        '[\n  {\n    "id": "1",\n    "name": "db-1",\n    "description": null,\n    "visibility": "Listed",\n    "createdAt": "2026-01-01T00:00:00Z",\n    "updatedAt": "2026-01-02T00:00:00Z"\n  }\n]\n',
+      stderr:
+        "More results may be available. Use --offset 3 to see the next page.\n",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+        },
+      ],
+      meta: {
+        totalCount: 9,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "json: omitted short",
+    flags: {
+      limit: 10,
+      offset: 2,
+      format: "json",
+    },
+    expected: {
+      stdout:
+        '[\n  {\n    "id": "1",\n    "name": "db-1",\n    "description": null,\n    "visibility": "Listed",\n    "createdAt": "2026-01-01T00:00:00Z",\n    "updatedAt": "2026-01-02T00:00:00Z"\n  }\n]\n',
+      stderr:
+        "\u2717 Dashboard 9 omitted (PermissionDenied): no\nMore results may be available. Use --offset 4 to see the next page.\n",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+        },
+      ],
+      meta: {
+        totalCount: 9,
+      },
+      errors: [
+        {
+          id: "9",
+          type: "PermissionDenied",
+          message: "no",
+        },
+      ],
+    },
+  },
+  {
+    name: "json: past end",
+    flags: {
+      offset: 50,
+      format: "json",
+    },
+    expected: {
+      stdout: "[]\n",
+      stderr: "Offset 50 is past the end of the results (5 total).\n",
+    },
+    response: {
+      dashboards: [],
+      meta: {
+        totalCount: 5,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "json: config fail",
+    flags: {
+      format: "json",
+    },
+    expected: {
+      stdout: "",
+      stderr: "\u2717 Error: no config\n",
+      exitCode: 1,
+    },
+    configError: "no config",
+  },
+  {
+    name: "csv: normal",
+    flags: {
+      format: "csv",
+    },
+    expected: {
+      stdout:
+        "id,name,description,visibility,createdAt,updatedAt,extra\n1,db-1,,Listed,2026-01-01T00:00:00Z,2026-01-02T00:00:00Z,x\n",
+      stderr: "",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+          extra: "x",
+        },
+      ],
+      meta: {
+        totalCount: 1,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "csv: sparse csv",
+    flags: {
+      format: "csv",
+    },
+    expected: {
+      stdout:
+        "id,name,description,visibility,createdAt,updatedAt\n1,db-1,,Listed,2026-01-01T00:00:00Z,2026-01-02T00:00:00Z\n2,db-2,late,Listed,2026-01-01T00:00:00Z,2026-01-02T00:00:00Z\n",
+      stderr: "",
+    },
+    response: {
+      dashboards: [
+        {
+          id: "1",
+          name: "db-1",
+          description: null,
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+        },
+        {
+          id: "2",
+          name: "db-2",
+          description: "late",
+          visibility: "Listed",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+          opalVersion: "v1",
+        },
+      ],
+      meta: {
+        totalCount: 2,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "csv: empty",
+    flags: {
+      format: "csv",
+    },
+    expected: {
+      stdout: "id,name,description,visibility,createdAt,updatedAt\n",
+      stderr: "",
+    },
+    response: {
+      dashboards: [],
+      meta: {
+        totalCount: 0,
+      },
+      errors: [],
+    },
+  },
+  {
+    name: "csv: past end",
+    flags: {
+      offset: 50,
+      format: "csv",
+    },
+    expected: {
+      stdout: "id,name,description,visibility,createdAt,updatedAt\n",
+      stderr: "Offset 50 is past the end of the results (5 total).\n",
+    },
+    response: {
+      dashboards: [],
+      meta: {
+        totalCount: 5,
+      },
+      errors: [],
+    },
+  },
+];
+
+describe("dashboard list — output compatibility", () => {
+  for (const scenario of DASHBOARD_SCENARIOS) {
+    test(scenario.name, async () => {
+      const { context, stdout, stderr, getExitCode } = createMockContext();
+      const scenarioDeps = {
+        loadConfig: () => {
+          if (scenario.configError) throw new Error(scenario.configError);
+          return loadConfigFn();
+        },
+        listDashboards: () =>
+          scenario.error
+            ? Promise.reject(new Error(scenario.error))
+            : Promise.resolve(scenario.response),
+      } as unknown as ListDashboardsDeps;
+      await list.call(context, { limit: 10, ...scenario.flags }, scenarioDeps);
+      expect({
+        stdout: stdout.join(""),
+        stderr: stderr.join(""),
+        exitCode: getExitCode(),
+      }).toEqual({ exitCode: undefined, ...scenario.expected });
+    });
+  }
+});
+
+describe("dashboard list — --limit", () => {
+  async function limitParser() {
+    const { listCommand } = await import("./list.ts");
+    const params = listCommand.parameters as unknown as {
+      flags: { limit: { parse: (value: string) => number } };
+    };
+    return params.flags.limit.parse;
+  }
+
+  test("accepts any number in range, fractions included, as before", async () => {
+    const parse = await limitParser();
+    expect(parse("1")).toBe(1);
+    expect(parse("2.5")).toBe(2.5);
+    expect(parse("100")).toBe(100);
+  });
+
+  test("rejects values outside 1-100", async () => {
+    const parse = await limitParser();
+    for (const bad of ["0", "0.5", "101", "abc", ""]) {
+      expect(() => parse(bad)).toThrow("Limit must be between 1 and 100");
+    }
+  });
+});
+
+describe("dashboard list — hints in json and csv", () => {
+  test("a full last page gets no hint", async () => {
+    listDashboardsFn.mockImplementationOnce((args: ListArgs) => {
+      lastListArgs = args;
+      return Promise.resolve(
+        listEnvelope([dashboardStub({ id: "1" }), dashboardStub({ id: "2" })], {
+          totalCount: 2,
+        }),
+      );
+    });
+    const { context, stderr } = createMockContext();
+    await list.call(context, { limit: 2, json: true }, deps);
+    expect(stderr.join("")).toBe("");
+  });
+
+  test("omitted items count toward the next offset", async () => {
+    listDashboardsFn.mockImplementationOnce((args: ListArgs) => {
+      lastListArgs = args;
+      return Promise.resolve(
+        listEnvelope([dashboardStub()], {
+          totalCount: 9,
+          errors: [{ id: "999", type: "PermissionDenied", message: "no" }],
+        }),
+      );
+    });
+    const { context, stderr } = createMockContext();
+    await list.call(context, { limit: 10, offset: 2, json: true }, deps);
+    expect(stderr.join("")).toContain(
+      "More results may be available. Use --offset 4 to see the next page.\n",
+    );
+  });
+});

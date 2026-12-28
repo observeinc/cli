@@ -80,7 +80,7 @@ describe("data-connection list", () => {
     });
   });
 
-  test("exits with code 1 and API Error prefix on GqlApiError", async () => {
+  test("exits with code 1 and the kit's Error line on GqlApiError", async () => {
     searchConnectionsFn.mockImplementationOnce(() => {
       throw new GqlApiError("Unauthorized", 401);
     });
@@ -89,7 +89,27 @@ describe("data-connection list", () => {
     await list.call(context, {}, deps);
 
     expect(getExitCode()).toBe(1);
-    expect(stderr.join("")).toContain("API Error (401)");
-    expect(stderr.join("")).toContain("Unauthorized");
+    expect(stderr.join("")).toBe("✗ Error: Unauthorized\n");
+  });
+
+  test("prints a table with --format table, and csv with --format csv", async () => {
+    const table = createMockContext();
+    await list.call(table.context, { format: "table" }, deps);
+    expect(table.stdout.join("")).toContain("Found 2 data connection(s):");
+    expect(table.stdout.join("")).toContain("aws-prod");
+
+    const csv = createMockContext();
+    await list.call(csv.context, { format: "csv" }, deps);
+    expect(csv.stdout.join("").split("\n")[0]).toBe("id,name,moduleID");
+  });
+
+  test("prints nothing but json by default, and for --json", async () => {
+    const plain = createMockContext();
+    await list.call(plain.context, {}, deps);
+    const json = createMockContext();
+    await list.call(json.context, { json: true }, deps);
+    expect(plain.stdout.join("")).toBe(json.stdout.join(""));
+    expect(plain.stderr.join("")).toBe("");
+    expect(plain.stdout.join("")).toStartWith("[\n  {\n");
   });
 });

@@ -1,35 +1,27 @@
-import { defineCommand } from "../../lib/stricli-wrappers";
 import chalk from "chalk";
-import type { LocalContext } from "../../context";
 import { listStorageIntegrations } from "../../rest/storage-integration/list-storage-integrations";
-import type { StorageIntegrationResource } from "../../rest/generated";
+import {
+  type StorageIntegrationResource,
+  StorageIntegrationStorageProvider,
+  StorageIntegrationType,
+} from "../../rest/generated";
 import { celMatchesInsensitive, combineFilters } from "../../lib/cel";
 import { loadConfig } from "../../lib/config";
-import { formatApiError } from "../../lib/format-error";
-import { muteStatusWriter } from "../../lib/writer";
+import { makeFieldListParser, makeSortFieldParser } from "../../lib/parsers";
 import {
-  makeFieldListParser,
-  makeSortFieldParser,
-  parseNonNegativeInt,
-} from "../../lib/parsers";
-import {
-  formatTable,
-  createColumnHelper,
-  type ColumnDef,
-} from "../../lib/formatters/table";
-import { renderAsCSV } from "../../lib/formatters/csv";
+  createListRunner,
+  defineListCommand,
+  type ColumnSpec,
+  type ListCommandSpec,
+  type ListKitFlags,
+  type ListPage,
+} from "../../lib/list-command";
 
-type OutputFormat = "json" | "csv";
-
-interface ListStorageIntegrationsFlags {
+interface ListStorageIntegrationsFlags extends ListKitFlags {
   match?: string;
   filter?: string;
   sort?: string;
-  limit: number;
-  offset?: number;
   expand?: boolean;
-  format?: OutputFormat;
-  json?: boolean;
   fields?: FieldName[];
 }
 
@@ -48,193 +40,138 @@ type FieldName = (typeof AVAILABLE_FIELDS)[number];
 
 const DEFAULT_FIELDS: FieldName[] = ["id", "name", "type", "provider"];
 
-const col = createColumnHelper<StorageIntegrationResource>();
-
-const FIELD_COLUMNS = {
-  id: col.accessor((row) => row.id, {
+/** The columns `--fields` can pick; they also give the header of an empty csv. */
+const COLUMNS: ColumnSpec<StorageIntegrationResource>[] = [
+  {
+    key: "id",
     header: "ID",
-    format: (value) => chalk.cyan(value),
-  }),
-  name: col.accessor((row) => row.name, { header: "NAME" }),
-  type: col.accessor((row) => row.type, {
+    value: (row) => row.id,
+    table: { format: (value: string) => chalk.cyan(value) },
+  },
+  { key: "name", header: "NAME", value: (row) => row.name },
+  {
+    key: "type",
     header: "TYPE",
-    format: (value) => chalk.dim(value),
-  }),
-  provider: col.accessor((row) => row.storageProvider, { header: "PROVIDER" }),
-  createdAt: col.accessor((row) => row.createdAt, { header: "CREATED" }),
-  updatedAt: col.accessor((row) => row.updatedAt, { header: "UPDATED" }),
-} satisfies Record<FieldName, ColumnDef<StorageIntegrationResource>>;
+    value: (row) => row.type,
+    table: { format: (value: string) => chalk.dim(value) },
+  },
+  { key: "provider", header: "PROVIDER", value: (row) => row.storageProvider },
+  { key: "createdAt", header: "CREATED", value: (row) => row.createdAt },
+  { key: "updatedAt", header: "UPDATED", value: (row) => row.updatedAt },
+];
 
 export interface ListStorageIntegrationsDeps {
   loadConfig?: typeof loadConfig;
   listStorageIntegrations?: typeof listStorageIntegrations;
 }
 
-export async function list(
-  this: LocalContext,
+const DEFAULT_DEPS: Required<ListStorageIntegrationsDeps> = {
+  loadConfig,
+  listStorageIntegrations,
+};
+
+async function fetchPage(
+  query: { limit: number; announce: () => void },
   flags: ListStorageIntegrationsFlags,
-  deps: ListStorageIntegrationsDeps = {},
-): Promise<void> {
-  const {
-    loadConfig: loadConfigImpl = loadConfig,
-    listStorageIntegrations: listSI = listStorageIntegrations,
-  } = deps;
-  const format = flags.json ? ("json" as const) : flags.format;
-  const { process, writer: _writer } = this;
-  const writer = muteStatusWriter(_writer, {
-    muted: format === "json" || format === "csv",
+  deps: Required<ListStorageIntegrationsDeps>,
+): Promise<ListPage<StorageIntegrationResource>> {
+  const config = deps.loadConfig();
+  query.announce();
+
+  // name.matches is a documented filter; lowerAscii() is not, so use the
+  // (?i) matches helper rather than celFuzzyContains.
+  const filter = combineFilters([
+    flags.match ? celMatchesInsensitive("name", flags.match) : undefined,
+    flags.filter,
+  ]);
+
+  const response = await deps.listStorageIntegrations({
+    config,
+    filter,
+    orderBy: flags.sort,
+    limit: query.limit,
+    // Left out of the request when --offset is not given.
+    offset: flags.offset,
+    expand: flags.expand,
   });
 
-  try {
-    const config = loadConfigImpl();
-
-    writer.info("Fetching storage integrations...");
-
-    // name.matches is a documented filter; lowerAscii() is not, so use the
-    // (?i) matches helper rather than celFuzzyContains.
-    const filter = combineFilters([
-      flags.match ? celMatchesInsensitive("name", flags.match) : undefined,
-      flags.filter,
-    ]);
-
-    const response = await listSI({
-      config,
-      filter,
-      orderBy: flags.sort,
-      limit: flags.limit,
-      offset: flags.offset,
-      expand: flags.expand,
-    });
-    const integrations = response.storageIntegrations;
-
-    if (format === "json") {
-      writer.write(JSON.stringify(integrations, null, 2));
-      return;
-    }
-
-    if (format === "csv") {
-      writer.write(renderAsCSV(integrations));
-      return;
-    }
-
-    if (integrations.length === 0) {
-      writer.warn("No storage integrations found.");
-      return;
-    }
-
-    const totalCount = response.meta.totalCount;
-    const summary =
-      totalCount >= 0
-        ? `Found ${integrations.length} storage integration(s) (${totalCount} total):\n`
-        : `Found ${integrations.length} storage integration(s):\n`;
-    writer.write(chalk.green(summary));
-    const fieldNames = flags.fields ?? DEFAULT_FIELDS;
-    writer.write(
-      formatTable(
-        integrations,
-        fieldNames.map((field) => FIELD_COLUMNS[field]),
-      ),
-    );
-
-    const nextOffset = (flags.offset ?? 0) + integrations.length;
-    const more =
-      totalCount >= 0
-        ? nextOffset < totalCount
-        : integrations.length === flags.limit;
-    if (more) {
-      writer.info(
-        `\nMore results may be available. Use --offset ${nextOffset} to see the next page.`,
-      );
-    }
-  } catch (error) {
-    writer.error(`Error: ${await formatApiError(error)}`);
-    process.exitCode = 1;
-  }
+  const totalCount = response.meta.totalCount;
+  return {
+    rows: response.storageIntegrations,
+    total: totalCount >= 0 ? totalCount : undefined,
+  };
 }
 
 // The API caps a page at 100 without an error.
 const MAX_LIMIT = 100;
-const MIN_LIMIT = 1;
 const DEFAULT_LIMIT = 100;
 
-function parseLimit(value: string): number {
-  const num = Number(value);
-  if (!Number.isInteger(num) || num < MIN_LIMIT || num > MAX_LIMIT) {
-    throw new Error(`Limit must be between ${MIN_LIMIT} and ${MAX_LIMIT}`);
-  }
-  return num;
-}
-
-export const listCommand = defineCommand({
+const spec: ListCommandSpec<
+  StorageIntegrationResource,
+  ListStorageIntegrationsFlags,
+  Required<ListStorageIntegrationsDeps>
+> = {
+  noun: "storage integration",
   experimental: true,
-  loader: async () => list,
-  parameters: {
-    positional: {
-      kind: "tuple",
-      parameters: [],
+  columns: COLUMNS,
+  tableKeys: (flags) => flags.fields ?? DEFAULT_FIELDS,
+  flags: {
+    match: {
+      kind: "parsed",
+      parse: String,
+      brief: "Filter by name substring (case-insensitive)",
+      optional: true,
     },
-    flags: {
-      match: {
-        kind: "parsed",
-        parse: String,
-        brief: "Filter by name substring (case-insensitive)",
-        optional: true,
-      },
-      filter: {
-        kind: "parsed",
-        parse: String,
-        brief: 'Filter with a CEL expression (e.g. type == "Iceberg")',
-        optional: true,
-      },
-      sort: {
-        kind: "parsed",
-        parse: makeSortFieldParser(SORT_FIELDS),
-        brief: `Sort results by field: ${SORT_FIELDS.join(", ")} (default id; prefix with - for descending, e.g. --sort=-createdAt)`,
-        optional: true,
-      },
-      limit: {
-        kind: "parsed",
-        parse: parseLimit,
-        brief: `Maximum number of storage integrations to return (${MIN_LIMIT}-${MAX_LIMIT})`,
-        default: String(DEFAULT_LIMIT),
-      },
-      offset: {
-        kind: "parsed",
-        parse: parseNonNegativeInt,
-        brief: "Offset for pagination (skip this many results)",
-        optional: true,
-      },
-      expand: {
-        kind: "boolean",
-        brief: "Include user details on createdBy and updatedBy",
-        optional: true,
-      },
-      format: {
-        kind: "enum",
-        values: ["json", "csv"],
-        brief: "Output format (json, csv)",
-        optional: true,
-      },
-      json: {
-        kind: "boolean",
-        brief: "Output as JSON (shorthand for --format=json)",
-        optional: true,
-      },
-      fields: {
-        kind: "parsed",
-        parse: makeFieldListParser(AVAILABLE_FIELDS),
-        brief: `Comma-separated list of fields to display (${AVAILABLE_FIELDS.join(", ")})`,
-        optional: true,
-      },
+    filter: {
+      kind: "parsed",
+      parse: String,
+      brief: 'Filter with a CEL expression (e.g. type == "Iceberg")',
+      optional: true,
     },
-    aliases: {
-      m: "match",
-      f: "filter",
-      l: "limit",
-      s: "sort",
+    sort: {
+      kind: "parsed",
+      parse: makeSortFieldParser(SORT_FIELDS),
+      brief: `Sort results by field: ${SORT_FIELDS.join(", ")} (default id; prefix with - for descending, e.g. --sort=-createdAt)`,
+      optional: true,
+    },
+    expand: {
+      kind: "boolean",
+      brief: "Include user details on createdBy and updatedBy",
+      optional: true,
+    },
+    fields: {
+      kind: "parsed",
+      parse: makeFieldListParser(AVAILABLE_FIELDS),
+      brief: `Comma-separated list of fields to display (${AVAILABLE_FIELDS.join(", ")})`,
+      optional: true,
     },
   },
+  aliases: {
+    m: "match",
+    f: "filter",
+    s: "sort",
+  },
+  exampleRow: {
+    id: "41000600",
+    createdBy: { id: "1" },
+    createdAt: "2026-10-01T00:00:00Z",
+    updatedBy: { id: "1" },
+    updatedAt: "2026-10-01T00:00:00Z",
+    name: "lake",
+    type: StorageIntegrationType.Iceberg,
+    storageProvider: StorageIntegrationStorageProvider.S3,
+    awsConfig: null,
+  },
+  paginate: "offset",
+  defaultLimit: DEFAULT_LIMIT,
+  maxLimit: MAX_LIMIT,
+  deps: DEFAULT_DEPS,
+  fetchPage,
   docs: {
     brief: "List storage integrations",
   },
-});
+};
+
+export const list = createListRunner(spec);
+
+export const listCommand = defineListCommand(spec);

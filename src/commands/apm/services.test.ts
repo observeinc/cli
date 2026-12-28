@@ -7,6 +7,7 @@ import {
   mock,
   test,
 } from "bun:test";
+import chalk from "chalk";
 import type { LocalContext } from "../../context";
 import type { Config } from "../../lib/config";
 import {
@@ -270,5 +271,143 @@ describe("apm service list — output", () => {
     await services.call(context, {}, deps);
     expect(getExitCode()).toBe(1);
     expect(stderr.join("")).toContain("boom");
+  });
+});
+
+describe("apm service list — list kit behavior", () => {
+  beforeEach(() => {
+    listApmServicesFn.mockClear();
+  });
+
+  const WINDOW = "window 2026-07-03T00:00:00.000Z → 2026-07-03T01:00:00.000Z";
+
+  async function run(
+    flags: object,
+    response?: ApmServicesListResponse,
+  ): Promise<{ stdout: string[]; stderr: string; exitCode?: number }> {
+    if (response) listApmServicesFn.mockResolvedValueOnce(response);
+    const { context, stdout, stderr, getExitCode } = createMockContext();
+    await services.call(context, flags, deps);
+    return { stdout, stderr: stderr.join(""), exitCode: getExitCode() };
+  }
+
+  test("the status line, the count line and the table", async () => {
+    const out = await run({});
+    expect(out.stdout[0]).toBe("Listing APM services...\n");
+    expect(out.stdout[1]).toBe(`Found 1 service(s) — ${WINDOW}\n\n`);
+    expect(out.stdout[2]).toContain("SERVICE");
+    expect(out.stderr).toBe("");
+  });
+
+  test("the count line keeps its colors", async () => {
+    const previous = chalk.level;
+    chalk.level = 1;
+    try {
+      const out = await run({});
+      expect(out.stdout[1]).toBe(
+        `\u001b[32mFound 1 service(s)\u001b[39m\u001b[2m — ${WINDOW}\u001b[22m\n\n`,
+      );
+    } finally {
+      chalk.level = previous;
+    }
+  });
+
+  test("json is the whole response, with no status line, also when empty", async () => {
+    const empty = responseStub([], { totalCount: 0 });
+    const out = await run({ json: true }, empty);
+    expect(out.stdout).toEqual([JSON.stringify(empty, null, 2) + "\n"]);
+    expect(out.stderr).toBe("");
+  });
+
+  test("csv is the services as returned, and the header alone when empty", async () => {
+    const full = await run({ format: "csv" });
+    expect(full.stdout).toHaveLength(1);
+    expect(full.stdout[0]).toStartWith(
+      "serviceName,environment,serviceNamespace,type,language,redMetrics,related\ncheckout,prod,,,,",
+    );
+    expect(full.stdout[0]?.endsWith("\n\n")).toBe(false);
+    const empty = await run({ format: "csv" }, responseStub([]));
+    expect(empty.stdout).toEqual([
+      "serviceName,environment,serviceNamespace,type,language,invocationRatePerSecond,errorRatePerSecond,durationP95Seconds\n",
+    ]);
+  });
+
+  const two = () => [serviceStub(), serviceStub({ serviceName: "cart" })];
+  const HINT_CASES: {
+    name: string;
+    services: ApmService[];
+    meta: Partial<ApmServicesListResponse["meta"]>;
+    flags?: object;
+    next: number | null;
+  }[] = [
+    { name: "empty", services: [], meta: { totalCount: 0 }, next: null },
+    { name: "short page", services: [serviceStub()], meta: {}, next: null },
+    {
+      name: "full page with more",
+      services: two(),
+      meta: { limit: 2, offset: 0, totalCount: 5 },
+      next: 2,
+    },
+    {
+      name: "full final page",
+      services: two(),
+      meta: { limit: 2, offset: 3, totalCount: 5 },
+      flags: { offset: 3 },
+      next: null,
+    },
+    {
+      name: "a limit the server clamped",
+      services: Array.from({ length: 100 }, () => serviceStub()),
+      meta: { limit: 100, offset: 0, totalCount: 250 },
+      flags: { limit: 500 },
+      next: 100,
+    },
+    {
+      name: "an unknown total",
+      services: two(),
+      meta: { limit: 2, offset: 0, totalCount: -1 },
+      next: 2,
+    },
+  ];
+
+  for (const c of HINT_CASES) {
+    test(`hint: ${c.name}`, async () => {
+      const hint =
+        c.next === null
+          ? ""
+          : `More results may be available. Use --offset ${c.next} to see the next page.`;
+      const response = () => responseStub(c.services, c.meta);
+
+      const table = await run({ ...c.flags }, response());
+      const tableText = table.stdout.join("");
+      expect(tableText.includes(hint) && hint !== "").toBe(c.next !== null);
+      expect(tableText).not.toContain("past the end");
+
+      for (const format of ["json", "csv"] as const) {
+        const machine = await run({ ...c.flags, format }, response());
+        expect(machine.stderr).toBe(hint === "" ? "" : `${hint}\n`);
+        expect(machine.stdout.join("")).not.toContain("More results");
+        expect(machine.exitCode).toBeUndefined();
+      }
+    });
+  }
+
+  test("an offset past the end says so and exits 0", async () => {
+    const past = () =>
+      responseStub([], { totalCount: 3, limit: 100, offset: 5 });
+    const hint = "Offset 5 is past the end of the results (3 total).";
+    const table = await run({ offset: 5 }, past());
+    expect(table.stdout.join("")).toContain("No APM services found.");
+    expect(table.stdout.join("")).toContain(hint);
+    const json = await run({ offset: 5, json: true }, past());
+    expect(json.stderr).toBe(`${hint}\n`);
+    expect(json.exitCode).toBeUndefined();
+  });
+
+  test("an error line uses the Error prefix", async () => {
+    listApmServicesFn.mockRejectedValueOnce(new Error("boom"));
+    const out = await run({ json: true });
+    expect(out.stderr).toBe("✗ Error: boom\n");
+    expect(out.exitCode).toBe(1);
   });
 });

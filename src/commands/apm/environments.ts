@@ -1,27 +1,21 @@
-import { defineCommand } from "../../lib/stricli-wrappers";
 import chalk from "chalk";
-import type { LocalContext } from "../../context";
 import { listApmEnvironments } from "../../rest/apm/list-apm-environments";
 import {
   type ApmEnvironmentEntry,
+  type ApmEnvironmentsListResponse,
   ListApmEnvironmentsOrderByParameter,
 } from "../../rest/generated";
 import { loadConfig } from "../../lib/config";
-import { formatApiError } from "../../lib/format-error";
-import { muteStatusWriter } from "../../lib/writer";
-import { parseNonNegativeInt } from "../../lib/parsers";
 import {
-  formatTable,
-  createColumnHelper,
-  type ColumnDef,
-} from "../../lib/formatters/table";
+  createListRunner,
+  defineListCommand,
+  type ColumnSpec,
+  type ListCommandSpec,
+  type ListKitFlags,
+  type ListPage,
+} from "../../lib/list-command";
 import { resolveWindow, timeWindowFlags } from "../../lib/time-window";
-import {
-  type OutputFormat,
-  formatWindow,
-  paginationHint,
-  parseApmLimit,
-} from "./apm-utils";
+import { formatWindow, paginationHint, parseApmLimit } from "./apm-utils";
 
 // Field selectors match the API/JSON field names.
 const AVAILABLE_FIELDS = [
@@ -34,17 +28,13 @@ type FieldName = (typeof AVAILABLE_FIELDS)[number];
 
 const DEFAULT_FIELDS: FieldName[] = ["environment", "serviceNamespaces"];
 
-interface ListApmEnvironmentsFlags {
+interface ListApmEnvironmentsFlags extends ListKitFlags {
   environment?: string;
   start?: string;
   end?: string;
   interval?: string;
-  limit?: number;
-  offset?: number;
   sort?: ListApmEnvironmentsOrderByParameter;
   fields?: FieldName[];
-  format?: OutputFormat;
-  json?: boolean;
 }
 
 export interface ListApmEnvironmentsDeps {
@@ -52,85 +42,72 @@ export interface ListApmEnvironmentsDeps {
   listApmEnvironments?: typeof listApmEnvironments;
 }
 
-const col = createColumnHelper<ApmEnvironmentEntry>();
-
-const FIELD_COLUMNS = {
-  environment: col.accessor((row) => row.environment, {
+/**
+ * One column per `--fields` name, in `AVAILABLE_FIELDS` order. Json prints the
+ * whole response and csv the environments as returned, so the columns decide
+ * the table and the header of an empty csv result.
+ */
+const COLUMNS: ColumnSpec<ApmEnvironmentEntry>[] = [
+  {
+    key: "environment",
     header: "ENVIRONMENT",
-  }),
-  serviceNamespaces: col.accessor(
-    (row) => {
-      const joined = row.serviceNamespaces.join(", ") || "-";
-      return row.truncated ? `${joined} (truncated)` : joined;
+    value: (row) => row.environment,
+  },
+  {
+    key: "serviceNamespaces",
+    header: "SERVICE NAMESPACES",
+    value: (row) => row.serviceNamespaces,
+    table: {
+      value: (row) => {
+        const joined = row.serviceNamespaces.join(", ") || "-";
+        return row.truncated ? `${joined} (truncated)` : joined;
+      },
     },
-    { header: "SERVICE NAMESPACES" },
-  ),
-  truncated: col.accessor((row) => (row.truncated ? "yes" : "no"), {
+  },
+  {
+    key: "truncated",
     header: "TRUNCATED",
-  }),
-} satisfies Record<FieldName, ColumnDef<ApmEnvironmentEntry>>;
+    value: (row) => row.truncated,
+    table: { value: (row) => (row.truncated ? "yes" : "no") },
+  },
+];
 
-export async function environments(
-  this: LocalContext,
+const DEFAULT_DEPS = { loadConfig, listApmEnvironments };
+
+async function fetchPage(
+  query: { announce: () => void },
   flags: ListApmEnvironmentsFlags,
-  deps: ListApmEnvironmentsDeps = {},
-): Promise<void> {
-  const {
-    loadConfig: loadConfigImpl = loadConfig,
-    listApmEnvironments: listApmEnvironmentsImpl = listApmEnvironments,
-  } = deps;
-  const { process, writer: _writer } = this;
+  deps: typeof DEFAULT_DEPS,
+): Promise<ListPage<ApmEnvironmentEntry, ApmEnvironmentsListResponse>> {
+  const config = deps.loadConfig();
+  query.announce();
 
-  const format = flags.json ? ("json" as const) : flags.format;
-  const writer = muteStatusWriter(_writer, {
-    muted: format === "json",
+  const { startTime, endTime } = resolveWindow(flags);
+
+  // The raw flags go out as given, so an omitted --limit or --offset stays
+  // omitted on the wire and the server applies its own defaults.
+  const response = await deps.listApmEnvironments({
+    config,
+    environment: flags.environment,
+    startTime,
+    endTime,
+    limit: flags.limit,
+    offset: flags.offset,
+    orderBy: flags.sort,
   });
 
-  try {
-    const config = loadConfigImpl();
-
-    writer.info("Listing APM environments...");
-
-    const { startTime, endTime } = resolveWindow(flags);
-
-    const response = await listApmEnvironmentsImpl({
-      config,
-      environment: flags.environment,
-      startTime,
-      endTime,
-      limit: flags.limit,
-      offset: flags.offset,
-      orderBy: flags.sort,
-    });
-
-    const rows = response.environments;
-
-    if (format === "json") {
-      writer.write(JSON.stringify(response, null, 2));
-      return;
-    }
-
-    if (rows.length === 0) {
-      writer.warn("No APM environments found.");
-      return;
-    }
-
-    writer.write(
-      chalk.green(`Found ${rows.length} environment(s)`) +
-        chalk.dim(` — ${formatWindow(response.interval)}`) +
-        "\n",
-    );
-
-    const fieldNames = flags.fields ?? DEFAULT_FIELDS;
-    const columns = fieldNames.map((field) => FIELD_COLUMNS[field]);
-    writer.write(formatTable(rows, columns));
-
-    const hint = paginationHint(response.meta, rows.length);
-    if (hint) writer.info(`\n${hint}`);
-  } catch (error) {
-    writer.error(`Error: ${await formatApiError(error)}`);
-    process.exitCode = 1;
-  }
+  const rows = response.environments;
+  const { meta } = response;
+  return {
+    rows,
+    total: meta.totalCount >= 0 ? meta.totalCount : undefined,
+    // The hint follows the server's effective page size, which reflects any
+    // clamping, not the size that was asked for.
+    nextOffset: paginationHint(meta, rows.length)
+      ? meta.offset + meta.limit
+      : null,
+    envelope: response,
+  };
 }
 
 function parseFields(value: string): FieldName[] {
@@ -147,61 +124,13 @@ function parseFields(value: string): FieldName[] {
 
 const SORT_VALUES = Object.values(ListApmEnvironmentsOrderByParameter);
 
-export const environmentsCommand = defineCommand({
-  loader: async () => environments,
-  parameters: {
-    positional: { kind: "tuple", parameters: [] },
-    flags: {
-      environment: {
-        kind: "parsed",
-        parse: String,
-        brief:
-          "Filter to an exact deployment.environment.name (no prefix matching)",
-        optional: true,
-      },
-      ...timeWindowFlags,
-      limit: {
-        kind: "parsed",
-        parse: parseApmLimit,
-        brief: "Maximum number of environments to return (1-100000)",
-        optional: true,
-      },
-      offset: {
-        kind: "parsed",
-        parse: parseNonNegativeInt,
-        brief: "Offset for pagination (skip this many results)",
-        optional: true,
-      },
-      sort: {
-        kind: "enum",
-        values: SORT_VALUES,
-        brief:
-          "Sort field; prefix with - for descending, e.g. --sort=-environment",
-        optional: true,
-      },
-      fields: {
-        kind: "parsed",
-        parse: parseFields,
-        brief: `Comma-separated list of fields: ${AVAILABLE_FIELDS.join(", ")}`,
-        optional: true,
-      },
-      format: {
-        kind: "enum",
-        values: ["json"],
-        brief: "Output format (json)",
-        optional: true,
-      },
-      json: {
-        kind: "boolean",
-        brief: "Output as JSON (shorthand for --format=json)",
-        optional: true,
-      },
-    },
-    aliases: {
-      s: "sort",
-      l: "limit",
-    },
-  },
+const spec: ListCommandSpec<
+  ApmEnvironmentEntry,
+  ListApmEnvironmentsFlags,
+  typeof DEFAULT_DEPS,
+  ApmEnvironmentsListResponse
+> = {
+  noun: "APM environment",
   docs: {
     brief: "List APM deployment environments and their service namespaces",
     fullDescription: [
@@ -214,4 +143,64 @@ export const environmentsCommand = defineCommand({
       "(ISO 8601) for an absolute one.",
     ].join("\n"),
   },
-});
+  columns: COLUMNS,
+  tableKeys: (flags) => flags.fields ?? DEFAULT_FIELDS,
+  flags: {
+    environment: {
+      kind: "parsed",
+      parse: String,
+      brief:
+        "Filter to an exact deployment.environment.name (no prefix matching)",
+      optional: true,
+    },
+    ...timeWindowFlags,
+    sort: {
+      kind: "enum",
+      values: SORT_VALUES,
+      brief:
+        "Sort field; prefix with - for descending, e.g. --sort=-environment",
+      optional: true,
+    },
+    fields: {
+      kind: "parsed",
+      parse: parseFields,
+      brief: `Comma-separated list of fields: ${AVAILABLE_FIELDS.join(", ")}`,
+      optional: true,
+    },
+  },
+  aliases: { s: "sort" },
+  exampleRow: {
+    environment: "prod",
+    serviceNamespaces: ["shop", "payments"],
+    truncated: false,
+  },
+  // `--limit` has no default: an omitted one is left to the server. The kit's
+  // default is never used, because every page sets `nextOffset` itself.
+  paginate: () => "offset",
+  defaultLimit: 100000,
+  parseLimit: parseApmLimit,
+  limitBrief: "Maximum number of environments to return (1-100000)",
+  status: "Listing APM environments...",
+  // Json is the whole response, also when it has no environments.
+  json: ({ page }) => page.envelope,
+  summary: ({ rows, page }) =>
+    chalk.green(`Found ${rows.length} environment(s)`) +
+    chalk.dim(
+      page.envelope ? ` — ${formatWindow(page.envelope.interval)}` : "",
+    ) +
+    "\n",
+  exampleEnvelope: (rows) => ({
+    interval: {
+      startTime: "2026-07-03T00:00:00.000Z",
+      endTime: "2026-07-03T01:00:00.000Z",
+    },
+    environments: rows,
+    meta: { totalCount: rows.length, limit: 100, offset: 0 },
+  }),
+  deps: DEFAULT_DEPS,
+  fetchPage,
+};
+
+export const environments = createListRunner(spec);
+
+export const environmentsCommand = defineListCommand(spec);

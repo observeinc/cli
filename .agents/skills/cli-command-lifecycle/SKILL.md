@@ -32,6 +32,18 @@ Record these keys before making code changes:
 - `change-class` — for changes: `docs-only`, `additive`, `breaking`,
   `experimental-replace`, `rename`, or `delete`
 
+## Scaffold and list kit
+
+- Start a new command with `bun run new-command` (arguments are in the add
+  checklist). It writes the command, its test and the route registration,
+  refuses without writing when anything already exists, and prints the manual
+  steps left (README row, `AGENTS.md` tree line, and the `FIXTURES` and
+  `LIMITS` entries for a list command).
+- Every `list` command uses `defineListCommand` (`src/lib/list-command.ts`).
+  `src/commands/list-commands.test.ts` fails for a `list` route that is neither
+  on the kit nor in `EXEMPT_LIST_ROUTES`. Do not add to `EXEMPT_LIST_ROUTES`
+  without a reason the kit's hooks cannot cover.
+
 ## Reference map
 
 - [references/add-checklist.md](references/add-checklist.md) — implement and

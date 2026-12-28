@@ -24,6 +24,7 @@
     "typecheck": "tsc",
     "lint": "eslint",
     "lint:fix": "eslint --fix",
+    "new-command": "bun run scripts/new-command.ts",
     "format": "prettier --check .",
     "format:fix": "prettier --write .",
     "test:otel-manifest": "bun test src/lib/instrumentation/manifest src/lib/instrumentation/findings.test.ts",

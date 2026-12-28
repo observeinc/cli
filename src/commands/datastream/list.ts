@@ -1,58 +1,75 @@
-import { defineCommand } from "../../lib/stricli-wrappers";
-import type { LocalContext } from "../../context";
-import { listDatastreams } from "../../gql/datastream/list-datastreams";
-import { GqlApiError } from "../../gql/gql-request";
+import {
+  listDatastreams,
+  type GqlDatastream,
+} from "../../gql/datastream/list-datastreams";
 import { loadConfig } from "../../lib/config";
 import { filterByName } from "../../lib/filter";
+import {
+  createListRunner,
+  defineListCommand,
+  type ColumnSpec,
+  type ListCommandSpec,
+  type ListKitFlags,
+  type ListPage,
+} from "../../lib/list-command";
 
-interface ListDatastreamsFlags {
+interface ListDatastreamsFlags extends ListKitFlags {
   match?: string;
 }
 
-export interface ListDatastreamsDeps {
-  loadConfig?: typeof loadConfig;
-}
+const COLUMNS: ColumnSpec<GqlDatastream>[] = [
+  { key: "id", header: "ID", value: (row) => row.id },
+  { key: "name", header: "NAME", value: (row) => row.name },
+];
 
-export async function list(
-  this: LocalContext,
+// The GraphQL call is not a dep: tests replace the module, not an injected function.
+const DEFAULT_DEPS = { loadConfig };
+
+export type ListDatastreamsDeps = Partial<typeof DEFAULT_DEPS>;
+
+async function fetchPage(
+  query: { announce: () => void },
   flags: ListDatastreamsFlags,
-  deps: ListDatastreamsDeps = {},
-): Promise<void> {
-  const { loadConfig: loadConfigImpl = loadConfig } = deps;
-  const { process, writer } = this;
-
-  try {
-    const config = loadConfigImpl();
-    const result = await listDatastreams(config);
-    writer.write(JSON.stringify(filterByName(result, flags.match), null, 2));
-  } catch (error) {
-    if (error instanceof GqlApiError) {
-      writer.error(`API Error (${error.statusCode}): ${error.message}`);
-    } else {
-      const message = error instanceof Error ? error.message : String(error);
-      writer.error(`Error: ${message}`);
-    }
-    process.exitCode = 1;
-  }
+  deps: typeof DEFAULT_DEPS,
+): Promise<ListPage<GqlDatastream>> {
+  const config = deps.loadConfig();
+  query.announce();
+  const result = await listDatastreams(config);
+  return { rows: filterByName(result, flags.match) };
 }
 
-export const listCommand = defineCommand({
-  loader: async () => list,
-  parameters: {
-    positional: {
-      kind: "tuple",
-      parameters: [],
-    },
-    flags: {
-      match: {
-        kind: "parsed",
-        parse: String,
-        brief: "Filter datastreams by name substring (case-insensitive)",
-        optional: true,
-      },
+const spec: ListCommandSpec<
+  GqlDatastream,
+  ListDatastreamsFlags,
+  typeof DEFAULT_DEPS
+> = {
+  noun: "datastream",
+  docs: { brief: "List datastreams" },
+  columns: COLUMNS,
+  flags: {
+    match: {
+      kind: "parsed",
+      parse: String,
+      brief: "Filter datastreams by name substring (case-insensitive)",
+      optional: true,
     },
   },
-  docs: {
-    brief: "List datastreams",
+  exampleRow: {
+    id: "41000700",
+    name: "checkout",
+    description: "Checkout service",
+    disabled: false,
+    directWrite: null,
   },
-});
+  // The API returns every datastream, so there is no paging.
+  paginate: "none",
+  defaultFormat: "json",
+  status: null,
+  json: ({ rows }) => rows,
+  deps: DEFAULT_DEPS,
+  fetchPage,
+};
+
+export const list = createListRunner(spec);
+
+export const listCommand = defineListCommand(spec);
