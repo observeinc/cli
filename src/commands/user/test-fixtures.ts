@@ -21,9 +21,9 @@ export function userStub(overrides: Partial<User> = {}): User {
   };
 }
 
-export function apiError(status: number) {
+export function apiError(status: number, type = "invalid", message = "bad") {
   return new ResponseError(
-    new Response(JSON.stringify({ type: "invalid", message: "bad" }), {
+    new Response(JSON.stringify({ type, message }), {
       status,
       headers: { "content-type": "application/json" },
     }),

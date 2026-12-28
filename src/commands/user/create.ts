@@ -125,10 +125,23 @@ export async function create(
       }),
     );
   } catch (error) {
-    writer.error(`Error: ${await formatApiError(error)}`);
+    const message = await formatApiError(error);
+    writer.error(`Error: ${message}`);
+    const pendingId = RESEND_INVITATION_PATH.exec(message)?.[1];
+    if (pendingId) {
+      writer.error(
+        `Resend the pending invitation with \`observe user resend-invitation ${pendingId}\`.`,
+      );
+    }
     process.exitCode = 1;
   }
 }
+
+// The API names this path, with the user's id, when the fix is to resend: a 409
+// for an email that already has a pending invitation, or a 500 when the invite
+// email could not be queued. Other existing-user conflicts share the 409 type
+// `user_already_exists`, so the path is what tells them apart.
+const RESEND_INVITATION_PATH = /\/v1\/users\/(\d+)\/resend-invitation/;
 
 export const createCommand = defineCommand({
   experimental: true,
