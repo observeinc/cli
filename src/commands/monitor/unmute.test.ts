@@ -1,3 +1,4 @@
+import { PassThrough } from "node:stream";
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { Config } from "../../lib/config";
@@ -63,6 +64,17 @@ describe("monitor unmute", () => {
     expect(confirmFn.mock.calls[0]![0]).toContain('5 ("rule 5")');
     expect(confirmFn.mock.calls[0]![0]).not.toContain("rule 6");
     expect(unmuteFn).toHaveBeenCalledTimes(1);
+  });
+
+  test("the prompt goes to stderr, so --json output stays clean", async () => {
+    mutes = [muteStub("5", "42")];
+    const { context, stdout, stderr } = createMockContext();
+    const stdin = Object.assign(new PassThrough(), { isTTY: true });
+    stdin.write("y\n");
+    Object.assign(context.process, { stdin });
+    await unmute.call(context, { json: true }, "42", deps);
+    expect(stderr.join("")).toContain("Continue? [y/N]");
+    expect(JSON.parse(stdout.join(""))).toEqual({ success: true, id: "42" });
   });
 
   test("a declined prompt does not unmute", async () => {
