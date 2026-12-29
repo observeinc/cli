@@ -71,11 +71,22 @@ export function formatVersion(version: PipelineSpecVersionRef | null): string {
 }
 
 export async function formatPipelineError(error: unknown): Promise<string> {
-  const message = await formatApiError(error);
-  const details = await readErrorDetails(error);
+  return formatProblem({
+    message: await formatApiError(error),
+    details: await readErrorDetails(error),
+  });
+}
+
+export function formatProblem({
+  message,
+  details,
+}: {
+  message: string;
+  details?: readonly unknown[] | null;
+}): string {
   return [
     message,
-    ...details.map((detail) => `  ${formatDetail(detail)}`),
+    ...(details ?? []).map((detail) => `  ${formatDetail(detail)}`),
   ].join("\n");
 }
 
@@ -107,6 +118,10 @@ const HINT_BY_ERROR_TYPE = new Map([
   [
     "spec_in_use",
     "A binding still uses a version of this spec. Find it with `observe ingest-pipeline binding list`, delete it, then retry.",
+  ],
+  [
+    "version_in_use",
+    "A binding still uses this version. Find it with `observe ingest-pipeline binding list`, delete it or move it to another version, then retry.",
   ],
 ]);
 
