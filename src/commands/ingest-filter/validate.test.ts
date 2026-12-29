@@ -35,7 +35,7 @@ const invalid: IngestFiltersValidateResponse = {
   ],
 };
 
-const flags = { dataset: 41000001, pipeline: "filter true" };
+const flags = { dataset: "41000001", pipeline: "filter true" };
 
 describe("ingest-filter validate", () => {
   beforeEach(() => {
@@ -68,6 +68,19 @@ describe("ingest-filter validate", () => {
     expect(stderr.join("")).toContain("1:7");
     expect(stderr.join("")).toContain("unexpected token");
     expect(getExitCode()).toBe(1);
+  });
+
+  test("omits the position when the span has no row and column", async () => {
+    validateIngestFilterFn.mockImplementationOnce(() =>
+      Promise.resolve({
+        errors: [{ type: "SyntaxError", message: "bad", span: { start: {} } }],
+      }),
+    );
+    const { context, stderr } = createMockContext();
+    await validate.call(context, flags, deps);
+
+    expect(stderr.join("")).toContain("bad");
+    expect(stderr.join("")).not.toContain("undefined");
   });
 
   test("--json prints the response and still exits 1 on errors", async () => {

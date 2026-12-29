@@ -7,7 +7,7 @@ import { muteStatusWriter } from "../../lib/writer";
 import { parseDatasetId } from "./parsers";
 
 interface ValidateIngestFilterFlags {
-  dataset: number;
+  dataset: string;
   pipeline: string;
   format?: "json";
   json?: boolean;
@@ -36,7 +36,7 @@ export async function validate(
     const response = await validateIngestFilterImpl({
       config,
       ingestFiltersValidateRequest: {
-        sourceDataset: { id: String(flags.dataset) },
+        sourceDataset: { id: flags.dataset },
         pipeline: flags.pipeline,
       },
     });
@@ -56,8 +56,8 @@ export async function validate(
     }
 
     for (const error of response.errors) {
-      const start = error.span?.start;
-      const position = start ? `${start.row}:${start.col}: ` : "";
+      const { row, col } = error.span?.start ?? {};
+      const position = row != null && col != null ? `${row}:${col}: ` : "";
       writer.error(`${position}${error.message}`);
     }
   } catch (error) {

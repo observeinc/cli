@@ -77,7 +77,7 @@ describe("ingest-filter list", () => {
     const { context } = createMockContext();
     await list.call(
       context,
-      { limit: 100, match: "noisy", dataset: 41000001, enabled: false },
+      { limit: 100, match: "noisy", dataset: "41000001", enabled: false },
       deps,
     );
 

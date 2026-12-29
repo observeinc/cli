@@ -40,7 +40,7 @@ describe("ingest-filter create", () => {
       context,
       {
         label: "Drop noisy",
-        dataset: 41000001,
+        dataset: "41000001",
         pipeline: "filter true",
         description: "d",
         dropRate: 0.25,
@@ -70,7 +70,7 @@ describe("ingest-filter create", () => {
     const { context, stderr, getExitCode } = createMockContext();
     await create.call(
       context,
-      { label: "x", dataset: 1, pipeline: "filter true" },
+      { label: "x", dataset: "1", pipeline: "filter true" },
       deps,
     );
 
@@ -78,12 +78,22 @@ describe("ingest-filter create", () => {
     expect(stderr.join("")).toContain("Bad request");
   });
 
-  test("parseDatasetId accepts only positive integers", () => {
-    expect(parseDatasetId("41000001")).toBe(41000001);
-    expect(() => parseDatasetId("0")).toThrow("positive integer");
-    expect(() => parseDatasetId("-3")).toThrow("positive integer");
-    expect(() => parseDatasetId("abc")).toThrow("positive integer");
-    expect(() => parseDatasetId("1.5")).toThrow("positive integer");
+  test("parseDatasetId keeps exact positive integer strings and rejects the rest", () => {
+    expect(parseDatasetId("41000001")).toBe("41000001");
+    expect(parseDatasetId("9007199254740993")).toBe("9007199254740993");
+    for (const value of [
+      "0x10",
+      "1e3",
+      "7.0",
+      "41000001.000000001",
+      "0",
+      "-1",
+      " 42 ",
+      "",
+      "abc",
+    ]) {
+      expect(() => parseDatasetId(value)).toThrow("positive integer");
+    }
   });
 
   test("parseDropRate accepts numbers in [0, 1]", () => {

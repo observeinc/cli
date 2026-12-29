@@ -1,9 +1,8 @@
 export function parseDatasetId(value: string) {
-  const id = Number(value);
-  if (!Number.isInteger(id) || id <= 0) {
+  if (!/^[1-9]\d*$/.test(value)) {
     throw new Error("Dataset ID must be a positive integer");
   }
-  return id;
+  return value;
 }
 
 export function parseDropRate(value: string) {

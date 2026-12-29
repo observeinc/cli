@@ -14,7 +14,7 @@ import { parseDatasetId } from "./parsers";
 
 interface ListIngestFilterFlags {
   match?: string;
-  dataset?: number;
+  dataset?: string;
   enabled?: boolean;
   expand?: boolean;
   limit: number;

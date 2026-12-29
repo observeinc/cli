@@ -7,7 +7,7 @@ import { parseDatasetId, parseDropRate } from "./parsers";
 
 interface CreateIngestFilterFlags {
   label: string;
-  dataset: number;
+  dataset: string;
   pipeline: string;
   description?: string;
   dropRate?: number;
@@ -37,7 +37,7 @@ export async function create(
       config,
       ingestFiltersCreateRequest: {
         label: flags.label,
-        sourceDataset: { id: String(flags.dataset) },
+        sourceDataset: { id: flags.dataset },
         pipeline: flags.pipeline,
         description: flags.description,
         dropRate: flags.dropRate,
