@@ -12,3 +12,10 @@ export function parseDropRate(value: string) {
   }
   return rate;
 }
+
+export function parsePipeline(value: string) {
+  if (value.trim() === "") {
+    throw new Error("Pipeline must not be empty");
+  }
+  return value;
+}

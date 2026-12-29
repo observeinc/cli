@@ -29,10 +29,12 @@ export interface ListIngestFilterDeps {
 }
 
 function formatDropRate(rate: number) {
-  const pct = Number((rate * 100).toPrecision(12));
-  if (rate > 0 && pct === 0) return "<0.01%";
-  if (rate < 1 && pct === 100) return ">99.99%";
-  return `${pct}%`;
+  if (rate === 0) return "0%";
+  if (rate === 1) return "100%";
+  const pct = rate * 100;
+  if (pct < 0.01) return "<0.01%";
+  if (pct > 99.99) return ">99.99%";
+  return `${Number(pct.toFixed(2))}%`;
 }
 
 const col = createColumnHelper<IngestFiltersResource>();

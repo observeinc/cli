@@ -4,7 +4,7 @@ import type { Config } from "../../lib/config";
 import type { IngestFiltersResource } from "../../rest/generated";
 import type { CreateIngestFilterDeps } from "./create";
 import { create } from "./create";
-import { parseDatasetId, parseDropRate } from "./parsers";
+import { parseDatasetId, parseDropRate, parsePipeline } from "./parsers";
 
 const config: Config = {
   customerId: "test-customer",
@@ -102,6 +102,15 @@ describe("ingest-filter create", () => {
     expect(parseDropRate("1")).toBe(1);
     for (const value of ["", "   ", "1.1", "-0.1", "abc"]) {
       expect(() => parseDropRate(value)).toThrow("between 0 and 1");
+    }
+  });
+
+  test("parsePipeline rejects empty and whitespace-only values", () => {
+    expect(parsePipeline('filter level = "debug"')).toBe(
+      'filter level = "debug"',
+    );
+    for (const value of ["", "   ", "\n\t"]) {
+      expect(() => parsePipeline(value)).toThrow("must not be empty");
     }
   });
 });

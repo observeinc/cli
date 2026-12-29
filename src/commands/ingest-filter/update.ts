@@ -3,7 +3,7 @@ import type { LocalContext } from "../../context";
 import { updateIngestFilter } from "../../rest/ingest-filter/update-ingest-filter";
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
-import { parseDropRate } from "./parsers";
+import { parseDropRate, parsePipeline } from "./parsers";
 
 interface UpdateIngestFilterFlags {
   label?: string;
@@ -89,7 +89,7 @@ export const updateCommand = defineCommand({
       },
       pipeline: {
         kind: "parsed",
-        parse: String,
+        parse: parsePipeline,
         brief: "New OPAL pipeline (left unchanged if omitted)",
         optional: true,
       },

@@ -3,7 +3,7 @@ import type { LocalContext } from "../../context";
 import { createIngestFilter } from "../../rest/ingest-filter/create-ingest-filter";
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
-import { parseDatasetId, parseDropRate } from "./parsers";
+import { parseDatasetId, parseDropRate, parsePipeline } from "./parsers";
 
 interface CreateIngestFilterFlags {
   label: string;
@@ -69,7 +69,7 @@ export const createCommand = defineCommand({
       },
       pipeline: {
         kind: "parsed",
-        parse: String,
+        parse: parsePipeline,
         brief: "OPAL pipeline selecting the events to drop",
       },
       description: {

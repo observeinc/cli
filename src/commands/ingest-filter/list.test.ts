@@ -146,26 +146,31 @@ describe("ingest-filter list", () => {
         ingestFilters: [
           { ...filter("f1", "Zero"), dropRate: 0 },
           { ...filter("f2", "Full"), dropRate: 1 },
-          { ...filter("f3", "Near full"), dropRate: 0.999 },
+          { ...filter("f3", "Tiny"), dropRate: 1e-9 },
           { ...filter("f4", "Near zero"), dropRate: 0.001 },
           { ...filter("f5", "Eighth"), dropRate: 0.125 },
           { ...filter("f6", "Fourteen"), dropRate: 0.14 },
-          { ...filter("f7", "Ultra near full"), dropRate: 0.9999999999999 },
+          { ...filter("f7", "Near full"), dropRate: 0.999 },
+          { ...filter("f8", "Ultra near full"), dropRate: 0.99995 },
         ],
-        meta: { totalCount: 7 },
+        meta: { totalCount: 8 },
       }),
     );
     const { context, stdout } = createMockContext();
     await list.call(context, { limit: 100 }, deps);
 
-    const output = stdout.join("");
-    expect(output).toContain("0%");
-    expect(output).toContain("100%");
-    expect(output).toContain("99.9%");
-    expect(output).toContain("0.1%");
-    expect(output).toContain("12.5%");
-    expect(output).toContain("14%");
-    expect(output).toContain(">99.99%");
+    const lines = stdout.join("").split("\n");
+    const rowFor = (label: string) =>
+      lines.find((line) => line.includes(label)) ?? "";
+    expect(rowFor("Zero")).toMatch(/\b0%/);
+    expect(rowFor("Zero")).not.toContain("100%");
+    expect(rowFor("Full")).toContain("100%");
+    expect(rowFor("Tiny")).toContain("<0.01%");
+    expect(rowFor("Near zero")).toContain("0.1%");
+    expect(rowFor("Eighth")).toContain("12.5%");
+    expect(rowFor("Fourteen")).toContain("14%");
+    expect(rowFor("Near full")).toContain("99.9%");
+    expect(rowFor("Ultra near full")).toContain(">99.99%");
   });
 
   test("flattens multi-line pipelines onto a single table row", async () => {
@@ -173,8 +178,9 @@ describe("ingest-filter list", () => {
       Promise.resolve({
         ingestFilters: [
           {
-            ...filter("f1", "Multiline"),
-            pipeline: 'filter level = "debug"\nfilter service = "x"',
+            ...filter("f1", "ML"),
+            sourceDataset: { id: "1" },
+            pipeline: "a\nb",
           },
         ],
         meta: { totalCount: 1 },
@@ -186,13 +192,9 @@ describe("ingest-filter list", () => {
     const dataLines = stdout
       .join("")
       .split("\n")
-      .filter(
-        (line) => line.includes("Multiline") || line.includes('service = "x"'),
-      );
+      .filter((line) => line.includes("ML") || line.trim() === "b");
     expect(dataLines).toHaveLength(1);
-    expect(dataLines[0]).toContain(
-      'filter level = "debug" filter service = "x"',
-    );
+    expect(dataLines[0]).toContain("a b");
   });
 
   test("prints a pagination hint when more results exist", async () => {

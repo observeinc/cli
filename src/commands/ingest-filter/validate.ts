@@ -4,7 +4,7 @@ import { validateIngestFilter } from "../../rest/ingest-filter/validate-ingest-f
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
 import { muteStatusWriter } from "../../lib/writer";
-import { parseDatasetId } from "./parsers";
+import { parseDatasetId, parsePipeline } from "./parsers";
 
 interface ValidateIngestFilterFlags {
   dataset: string;
@@ -78,7 +78,7 @@ export const validateCommand = defineCommand({
       },
       pipeline: {
         kind: "parsed",
-        parse: String,
+        parse: parsePipeline,
         brief: "OPAL pipeline to validate",
       },
       format: {
