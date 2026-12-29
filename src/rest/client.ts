@@ -7,6 +7,7 @@ import {
   DashboardsApi,
   DatasetApi,
   DocumentationApi,
+  DropFiltersApi,
   ExportApi,
   ExternalSharesApi,
   IngestTokensApi,
@@ -37,6 +38,7 @@ export class ObserveRestSDK {
   public storageIntegrationsApi: StorageIntegrationsApi;
   public externalSharesApi: ExternalSharesApi;
   public ingestTokensApi: IngestTokensApi;
+  public dropFiltersApi: DropFiltersApi;
   public usersApi: UsersApi;
 
   constructor(_config: Config) {
@@ -58,6 +60,7 @@ export class ObserveRestSDK {
     this.storageIntegrationsApi = new StorageIntegrationsApi(config);
     this.externalSharesApi = new ExternalSharesApi(config);
     this.ingestTokensApi = new IngestTokensApi(config);
+    this.dropFiltersApi = new DropFiltersApi(config);
     this.usersApi = new UsersApi(config);
   }
 }
