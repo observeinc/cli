@@ -71,11 +71,22 @@ export function formatVersion(version: PipelineSpecVersionRef | null): string {
 }
 
 export async function formatPipelineError(error: unknown): Promise<string> {
-  const message = await formatApiError(error);
-  const details = await readErrorDetails(error);
+  return formatProblem({
+    message: await formatApiError(error),
+    details: await readErrorDetails(error),
+  });
+}
+
+export function formatProblem({
+  message,
+  details,
+}: {
+  message: string;
+  details?: readonly unknown[] | null;
+}): string {
   return [
     message,
-    ...details.map((detail) => `  ${formatDetail(detail)}`),
+    ...(details ?? []).map((detail) => `  ${formatDetail(detail)}`),
   ].join("\n");
 }
 

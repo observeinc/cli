@@ -6,6 +6,7 @@ import { EXPERIMENTAL_ENV_VAR, isExperimental } from "../../lib/experimental";
 import { PipelineInputSchemaType } from "../../rest/generated";
 import { createMockContext } from "../../test-helpers";
 import { ingestPipelineRoutes } from "./index";
+import { previewCommand } from "./preview";
 import { specRoutes } from "./spec";
 import { createCommand } from "./spec/create";
 import { deleteCommand } from "./spec/delete";
@@ -54,6 +55,11 @@ describe("ingest-pipeline experimental gate", () => {
       "version delete",
       deleteVersionCommand,
       [{ yes: true }, "41100005", "41200007"],
+    ],
+    [
+      "preview",
+      previewCommand,
+      [{ versionId: "41200007", sourceDatasetId: "41000001" }],
     ],
   ] as const)(
     "%s is experimental and refuses to run without the env var",
@@ -113,7 +119,7 @@ describe("ingest-pipeline spec arguments", () => {
   });
 });
 
-describe("ingest-pipeline version arguments", () => {
+describe("ingest-pipeline version and preview arguments", () => {
   const create = ["version", "create", "41100005"];
   test.each([
     [["version", "list"], "specId"],
@@ -127,6 +133,12 @@ describe("ingest-pipeline version arguments", () => {
     [["version", "delete", "41100005", "0", "--yes"], 'Invalid ID: "0"'],
     [[...create, "--file", "stages.json"], "version"],
     [[...create, "--version", "1.0.0"], "file"],
+    [["preview", "--source-dataset-id", "4x"], "4x"],
+    [["preview", "--binding-id", ""], 'Invalid ID: ""'],
+    [["preview", "--version-id", "1.0.0"], "1.0.0"],
+    [["preview", "--sample-size", "0"], "between 1 and 500"],
+    [["preview", "--sample-size", "501"], "between 1 and 500"],
+    [["preview", "-v", "secret"], "-v"],
   ])("rejects %j", async (args, message) => {
     const { stderr, exitCode } = await runCli(args);
     expect(exitCode).not.toBe(0);
@@ -145,5 +157,11 @@ describe("ingest-pipeline version arguments", () => {
     // The command itself ran: it is the experimental gate that stopped it.
     expect(stderr).toContain(EXPERIMENTAL_ENV_VAR);
     expect(stdout).toBe("");
+  });
+
+  test("preview accepts --value more than once", async () => {
+    const values = ["--value", "api", "--value", "web"];
+    const { stderr } = await runCli(["preview", "--field", "a", ...values]);
+    expect(stderr).toContain(EXPERIMENTAL_ENV_VAR);
   });
 });

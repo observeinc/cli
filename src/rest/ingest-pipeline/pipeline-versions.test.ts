@@ -6,6 +6,7 @@ import { deletePipelineVersion } from "./delete-pipeline-version";
 import { parseExactJson } from "./exact-json";
 import { getPipelineVersion } from "./get-pipeline-version";
 import { listPipelineVersions } from "./list-pipeline-versions";
+import { previewPipeline } from "./preview-pipeline";
 
 const config = { customerId: "123", token: "tok", domain: "observeinc.com" };
 const BASE = "https://123.observeinc.com/v1/ingest/pipelines/specs";
@@ -87,5 +88,28 @@ describe("pipeline version requests", () => {
     expect(requests).toMatchObject([
       { url: `${BASE}/5/versions/7`, method: "DELETE" },
     ]);
+  });
+});
+
+test("preview sends the values as an array and returns exact numbers", async () => {
+  responseBody = '{"rows":[{"input":{"id":9007199254740993}}]}';
+  const { rows } = await previewPipeline({
+    config,
+    body: {
+      specVersion: { id: "7" },
+      binding: { id: "9" },
+      predicate: { field: "service", values: ["api", "web"] },
+    },
+    startTime: "2026-10-01T00:00:00.000Z",
+    endTime: "2026-10-01T01:00:00.000Z",
+  });
+  expect(requests[0]!.url).toBe(
+    `${BASE}/preview?startTime=2026-10-01T00%3A00%3A00.000Z&endTime=2026-10-01T01%3A00%3A00.000Z`,
+  );
+  expect(JSON.stringify(rows[0]!.input)).toBe('{"id":9007199254740993}');
+  expect(JSON.parse(requests[0]!.body!)).toEqual({
+    specVersion: { id: "7" },
+    binding: { id: "9" },
+    predicate: { field: "service", values: ["api", "web"] },
   });
 });
