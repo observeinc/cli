@@ -7,6 +7,7 @@
 import { deleteDatastream as gqlDeleteDatastream } from "../src/gql/datastream/delete-datastream";
 import { deleteDataset as gqlDeleteDataset } from "../src/gql/dataset/delete-dataset";
 import { untrackShareTable } from "../src/rest/inbound-share/untrack-share-table";
+import { deletePipelineSpec as restDeletePipelineSpec } from "../src/rest/ingest-pipeline/delete-pipeline-spec";
 import { deleteIngestToken } from "../src/rest/ingest-token/delete-ingest-token";
 import { deleteSkill as restDeleteSkill } from "../src/rest/skill/delete-skill";
 import { deleteSourceDataset as restDeleteSourceDataset } from "../src/rest/source-dataset/delete-source-dataset";
@@ -41,6 +42,14 @@ export async function deleteSourceDataset(
   id: string,
 ): Promise<void> {
   await restDeleteSourceDataset({ config, id, force: true });
+}
+
+/** Deletes the spec and all its versions. */
+export async function deletePipelineSpec(
+  config: Config,
+  id: string,
+): Promise<void> {
+  await restDeletePipelineSpec({ config, id });
 }
 
 /** Untracks a share table, which also deletes the dataset it was tracked as. */

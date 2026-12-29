@@ -14,6 +14,7 @@
  */
 import { parseArgs } from "node:util";
 import { listAllTrackedTables } from "../src/rest/inbound-share/list-all-tracked-tables";
+import { listPipelineSpecs } from "../src/rest/ingest-pipeline/list-pipeline-specs";
 import { listIngestTokens } from "../src/rest/ingest-token/list-ingest-tokens";
 import { listDatastreams } from "../src/gql/datastream/list-datastreams";
 import { listDatasets } from "../src/rest/dataset/list-datasets";
@@ -25,6 +26,7 @@ import {
   cleanupIngestToken,
   deleteDataset,
   deleteDatastream,
+  deletePipelineSpec,
   deleteSkill,
   deleteSourceDataset,
   untrackTrackedShareTable,
@@ -149,6 +151,26 @@ const SWEEPERS: readonly Sweeper[] = [
         return tokens.map((token) => ({ id: token.id, name: token.name }));
       }),
     remove: (config, token) => cleanupIngestToken(config, token.id),
+  },
+  {
+    type: "pipeline-spec",
+    list: (config) =>
+      paginate(async (offset) => {
+        try {
+          const { specs } = await listPipelineSpecs({
+            config,
+            limit: PAGE_SIZE,
+            offset,
+          });
+          return specs.map((spec) => ({ id: spec.id, name: spec.name }));
+        } catch (error) {
+          if ((await errorType(error)) === "feature_not_enabled") {
+            return [];
+          }
+          throw error;
+        }
+      }),
+    remove: (config, spec) => deletePipelineSpec(config, spec.id),
   },
   {
     type: "skill",
