@@ -6,9 +6,10 @@ import type {
   PipelinePreviewResponse,
 } from "../generated";
 import { readExact } from "./exact-json";
+import { asGeneratedPredicate, type WirePredicate } from "./predicate";
 
 export type PreviewPipelineBody = Omit<PipelinePreviewRequest, "predicate"> & {
-  predicate?: { field: string; values: string[] };
+  predicate?: WirePredicate<PipelinePredicateInput>;
 };
 
 export async function previewPipeline({
@@ -27,8 +28,8 @@ export async function previewPipeline({
     await sdk.ingestPipelinesApi.previewPipelineSpecRaw({
       pipelinePreviewRequest: {
         ...body,
-        // The generated type is a Set, which JSON.stringify writes as {}.
-        predicate: predicate as unknown as PipelinePredicateInput | undefined,
+        predicate:
+          predicate && asGeneratedPredicate<PipelinePredicateInput>(predicate),
       },
       startTime,
       endTime,
