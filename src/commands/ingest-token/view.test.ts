@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { Config } from "../../lib/config";
-import type { IngestTokenResource } from "../../rest/generated";
+import {
+  IngestTokenRoutingMode,
+  type IngestTokenResource,
+} from "../../rest/generated";
 import type { ViewIngestTokenDeps } from "./view";
 import { view } from "./view";
 
@@ -50,6 +53,12 @@ const deps: ViewIngestTokenDeps = {
   getIngestToken: getIngestTokenFn,
 };
 
+function mockRoutingMode(routingMode: IngestTokenRoutingMode) {
+  getIngestTokenFn.mockImplementationOnce(() =>
+    Promise.resolve({ ...token, routingMode }),
+  );
+}
+
 suppressAnsiColor();
 
 describe("ingest-token view", () => {
@@ -73,6 +82,40 @@ describe("ingest-token view", () => {
     expect(stdout.join("")).toContain("invalid payload");
     expect(stdout.join("")).not.toContain("2026-01-03T00:00:20Z");
     expect(stdout.join("")).not.toContain("2026-01-03T00:00:30Z");
+  });
+
+  test("shows a LegacyDirect routing mode as an upgrade in progress", async () => {
+    mockRoutingMode(IngestTokenRoutingMode.LegacyDirect);
+    const { context, stdout } = createMockContext();
+    await view.call(context, {}, "ds1token123", deps);
+
+    expect(stdout.join("")).toMatch(
+      /Routing Mode\s+LegacyDirect \(upgrade in progress\)/,
+    );
+  });
+
+  test("shows a Routed routing mode as is", async () => {
+    mockRoutingMode(IngestTokenRoutingMode.Routed);
+    const { context, stdout } = createMockContext();
+    await view.call(context, {}, "ds1token123", deps);
+
+    expect(stdout.join("")).toMatch(/Routing Mode\s+Routed\n/);
+    expect(stdout.join("")).not.toContain("upgrade in progress");
+  });
+
+  test("omits the routing mode row when the API does not report one", async () => {
+    const { context, stdout } = createMockContext();
+    await view.call(context, {}, "ds1token123", deps);
+
+    expect(stdout.join("")).not.toContain("Routing Mode");
+  });
+
+  test("--json includes the routing mode unchanged", async () => {
+    mockRoutingMode(IngestTokenRoutingMode.LegacyDirect);
+    const { context, stdout } = createMockContext();
+    await view.call(context, { json: true }, "ds1token123", deps);
+
+    expect(JSON.parse(stdout.join("")).routingMode).toBe("LegacyDirect");
   });
 
   test("--json emits the raw token without status chatter", async () => {

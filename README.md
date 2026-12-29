@@ -62,7 +62,7 @@ observe skill install --all
 | `observe apm service list`              | List APM services with RED metrics                      |
 | `observe apm environment list`          | List APM deployment environments                        |
 | `observe apm invocation-graph`          | Get the APM service-to-service invocation graph         |
-| `observe ingest-token create`           | Create an ingest token                                  |
+| `observe ingest-token create`           | Create an ingest token, or upgrade a datastream token   |
 | `observe ingest-token view`             | View an ingest token                                    |
 | `observe ingest-token list`             | List ingest tokens                                      |
 | `observe ingest-token update`           | Update an ingest token                                  |
