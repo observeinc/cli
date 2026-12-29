@@ -163,7 +163,9 @@ export async function create(
         process.exitCode = 1;
         return;
       }
-      writer.write(JSON.stringify(routed, null, 2));
+      writer.write(
+        JSON.stringify({ ...routed, secret: created.secret }, null, 2),
+      );
       return;
     }
 
@@ -224,7 +226,7 @@ export const createCommand = defineCommand({
       "Create a new ingest token. The secret is shown exactly once and cannot be retrieved again.\n\n" +
       "With --from-datastream-token, the datastream token is upgraded in place: it keeps its ID and secret (the response has secret: null). " +
       "The upgrade finishes in the background in about 15 minutes; add --wait to poll until it is done. " +
-      "Add --no-associate-datastream to route the token's data through your ingest routes instead of its datastream. " +
+      "Add --no-associate-datastream to route through your ingest routes instead (finishes at once; requires ingest routing enabled). " +
       "Running the command again is safe.\n\n" +
       "Examples:\n" +
       '  observe ingest-token create --name "k8s-ingest"\n' +

@@ -46,6 +46,8 @@ const routed: IngestTokenResource = {
   routingMode: IngestTokenRoutingMode.Routed,
 };
 
+const routedOutput = { ...routed, secret: null };
+
 const stillUpgrading: IngestTokenResource = {
   ...routed,
   routingMode: IngestTokenRoutingMode.LegacyDirect,
@@ -307,7 +309,7 @@ describe("ingest-token create", () => {
         pollIntervalMs,
       ]);
       expect(stdout).toHaveLength(1);
-      expect(JSON.parse(stdout.join(""))).toEqual(routed);
+      expect(JSON.parse(stdout.join(""))).toEqual(routedOutput);
       expect(stderr.join("")).toContain("LegacyDirect");
       expect(getExitCode()).toBeUndefined();
     });
@@ -322,7 +324,10 @@ describe("ingest-token create", () => {
       await create.call(context, waitFlags, deps);
 
       expect(getIngestTokenFn).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(stdout.join(""))).toEqual(unreported);
+      expect(JSON.parse(stdout.join(""))).toEqual({
+        ...unreported,
+        secret: null,
+      });
       expect(getExitCode()).toBeUndefined();
     });
 
@@ -338,7 +343,7 @@ describe("ingest-token create", () => {
 
         expect(getIngestTokenFn).toHaveBeenCalledTimes(2);
         expect(stderr.join("")).toContain(`HTTP ${status}`);
-        expect(JSON.parse(stdout.join(""))).toEqual(routed);
+        expect(JSON.parse(stdout.join(""))).toEqual(routedOutput);
         expect(getExitCode()).toBeUndefined();
       },
     );
@@ -355,7 +360,7 @@ describe("ingest-token create", () => {
 
       expect(getIngestTokenFn).toHaveBeenCalledTimes(2);
       expect(stderr.join("")).toContain("fetch failed");
-      expect(JSON.parse(stdout.join(""))).toEqual(routed);
+      expect(JSON.parse(stdout.join(""))).toEqual(routedOutput);
       expect(getExitCode()).toBeUndefined();
     });
 
