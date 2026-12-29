@@ -1,4 +1,12 @@
-import { afterEach, beforeAll, describe, expect, mock, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  mock,
+  test,
+} from "bun:test";
 import type { Config } from "../../lib/config";
 import { createApiConfiguration } from "../api-config";
 import { IngestTokensApi } from "../generated";
@@ -26,15 +34,23 @@ const realFetch = globalThis.fetch;
 
 let getIngestToken: (typeof import("./get-ingest-token"))["getIngestToken"];
 
+const clientModulePath = new URL("../client.ts", import.meta.url).pathname;
+let previousClient: Record<string, unknown>;
+
 beforeAll(async () => {
   // Other test files replace ../client with mock.module, which leaks across
-  // files, so pin it to a real IngestTokensApi here.
-  void mock.module(new URL("../client.ts", import.meta.url).pathname, () => ({
+  // files, so pin it to a real IngestTokensApi here and restore it afterwards.
+  previousClient = { ...(await import(clientModulePath)) };
+  void mock.module(clientModulePath, () => ({
     ObserveRestSDK: class {
       ingestTokensApi = new IngestTokensApi(createApiConfiguration(config));
     },
   }));
   getIngestToken = (await import("./get-ingest-token.ts")).getIngestToken;
+});
+
+afterAll(() => {
+  void mock.module(clientModulePath, () => previousClient);
 });
 
 function stubFetch(

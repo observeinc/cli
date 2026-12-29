@@ -492,12 +492,21 @@ describe("ingest-token create", () => {
           .mockImplementationOnce(
             ({ signal }) =>
               new Promise((_resolve, reject) => {
-                expect(timers).toHaveLength(1);
-                expect(timers[0]!.delay).toBe(30_000);
-                signal?.addEventListener("abort", () =>
+                const timer = timers[0];
+                if (!signal || !timer) {
+                  reject(new Error("expected poll abort signal and timer"));
+                  return;
+                }
+                expect(timer.delay).toBe(30_000);
+                signal.addEventListener("abort", () =>
                   reject(signal.reason as Error),
                 );
-                queueMicrotask(timers[0]!.callback);
+                queueMicrotask(() => {
+                  timer.callback();
+                  if (!signal.aborted) {
+                    reject(new Error("poll timeout callback did not abort"));
+                  }
+                });
               }),
           )
           .mockImplementationOnce(() => Promise.resolve(routed));
