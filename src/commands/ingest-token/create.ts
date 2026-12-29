@@ -32,7 +32,7 @@ export interface CreateIngestTokenDeps {
 }
 
 function isTransientPollError(error: unknown) {
-  if (error instanceof FetchError) return true;
+  if (error instanceof FetchError || error instanceof SyntaxError) return true;
   if (!(error instanceof ResponseError)) return false;
   const { status } = error.response;
   return status === 404 || status === 429 || status >= 500;
@@ -144,27 +144,34 @@ export async function create(
       },
     });
 
-    if (
-      flags.wait &&
-      created.routingMode === IngestTokenRoutingMode.LegacyDirect
-    ) {
-      const routed = await waitForRouted({
-        config,
-        created,
-        getIngestTokenImpl,
-        sleep,
-        now,
-        progress,
-      });
-      if (!routed) {
+    if (flags.wait) {
+      const result =
+        created.routingMode === IngestTokenRoutingMode.LegacyDirect
+          ? await waitForRouted({
+              config,
+              created,
+              getIngestTokenImpl,
+              sleep,
+              now,
+              progress,
+            })
+          : created;
+      if (!result) {
         writer.error(
           `The upgrade of ${created.id} did not finish after ${UPGRADE_TIMEOUT_MINUTES} minutes. Run the same command again to resend the upgrade request.`,
         );
         process.exitCode = 1;
         return;
       }
+      if (result.routingMode !== IngestTokenRoutingMode.Routed) {
+        writer.error(
+          `Cannot confirm upgrade completion for ${created.id}: unexpected routing mode "${result.routingMode ?? "missing"}".`,
+        );
+        process.exitCode = 1;
+        return;
+      }
       writer.write(
-        JSON.stringify({ ...routed, secret: created.secret }, null, 2),
+        JSON.stringify({ ...result, secret: created.secret }, null, 2),
       );
       return;
     }

@@ -270,23 +270,42 @@ describe("ingest-token create", () => {
   describe("--wait", () => {
     const waitFlags = { fromDatastreamToken: "ds1token123", wait: true };
 
+    test("does not poll when the response is already Routed", async () => {
+      createIngestTokenFn.mockImplementationOnce(() =>
+        Promise.resolve({
+          ...upgrading,
+          routingMode: IngestTokenRoutingMode.Routed,
+        }),
+      );
+      const { context, stdout, stderr, getExitCode } = createMockContext();
+      await create.call(context, waitFlags, deps);
+
+      expect(getIngestTokenFn).not.toHaveBeenCalled();
+      expect(sleepFn).not.toHaveBeenCalled();
+      expect(JSON.parse(stdout.join("")).routingMode).toBe(
+        IngestTokenRoutingMode.Routed,
+      );
+      expect(stderr).toEqual([]);
+      expect(getExitCode()).toBeUndefined();
+    });
+
     test.each([
-      ["Routed", IngestTokenRoutingMode.Routed],
-      ["an omitted routing mode", undefined],
+      ["omitted", undefined, "missing"],
+      ["unknown", "Mystery" as unknown as IngestTokenRoutingMode, "Mystery"],
     ])(
-      "does not poll when the response has %s",
-      async (_label, routingMode) => {
+      "fails without polling when the response has an %s routing mode",
+      async (_label, routingMode, shown) => {
         createIngestTokenFn.mockImplementationOnce(() =>
           Promise.resolve({ ...upgrading, routingMode }),
         );
         const { context, stdout, stderr, getExitCode } = createMockContext();
         await create.call(context, waitFlags, deps);
 
+        expect(getExitCode()).toBe(1);
+        expect(stdout).toEqual([]);
+        expect(stderr.join("")).toContain("Cannot confirm upgrade completion");
+        expect(stderr.join("")).toContain(`"${shown}"`);
         expect(getIngestTokenFn).not.toHaveBeenCalled();
-        expect(sleepFn).not.toHaveBeenCalled();
-        expect(JSON.parse(stdout.join("")).routingMode).toBe(routingMode);
-        expect(stderr).toEqual([]);
-        expect(getExitCode()).toBeUndefined();
       },
     );
 
@@ -314,22 +333,30 @@ describe("ingest-token create", () => {
       expect(getExitCode()).toBeUndefined();
     });
 
-    test("stops polling when a poll response omits the routing mode", async () => {
-      createUpgrading();
-      const unreported = { ...routed, routingMode: undefined };
-      getIngestTokenFn.mockImplementationOnce(() =>
-        Promise.resolve(unreported),
-      );
-      const { context, stdout, getExitCode } = createMockContext();
-      await create.call(context, waitFlags, deps);
+    test.each([
+      ["omits", undefined, "missing"],
+      [
+        "has an unknown",
+        "Mystery" as unknown as IngestTokenRoutingMode,
+        "Mystery",
+      ],
+    ])(
+      "fails without more polls when a poll response %s routing mode",
+      async (_label, routingMode, shown) => {
+        createUpgrading();
+        getIngestTokenFn.mockImplementationOnce(() =>
+          Promise.resolve({ ...routed, routingMode }),
+        );
+        const { context, stdout, stderr, getExitCode } = createMockContext();
+        await create.call(context, waitFlags, deps);
 
-      expect(getIngestTokenFn).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(stdout.join(""))).toEqual({
-        ...unreported,
-        secret: null,
-      });
-      expect(getExitCode()).toBeUndefined();
-    });
+        expect(getExitCode()).toBe(1);
+        expect(stdout).toEqual([]);
+        expect(stderr.join("")).toContain("Cannot confirm upgrade completion");
+        expect(stderr.join("")).toContain(`"${shown}"`);
+        expect(getIngestTokenFn).toHaveBeenCalledTimes(1);
+      },
+    );
 
     test.each([404, 429, 500, 503])(
       "keeps polling after HTTP %i",
@@ -360,6 +387,22 @@ describe("ingest-token create", () => {
 
       expect(getIngestTokenFn).toHaveBeenCalledTimes(2);
       expect(stderr.join("")).toContain("fetch failed");
+      expect(JSON.parse(stdout.join(""))).toEqual(routedOutput);
+      expect(getExitCode()).toBeUndefined();
+    });
+
+    test("keeps polling after a truncated response body", async () => {
+      createUpgrading();
+      getIngestTokenFn
+        .mockImplementationOnce(() =>
+          Promise.reject(new SyntaxError("Unexpected end of JSON input")),
+        )
+        .mockImplementationOnce(() => Promise.resolve(routed));
+      const { context, stdout, stderr, getExitCode } = createMockContext();
+      await create.call(context, waitFlags, deps);
+
+      expect(getIngestTokenFn).toHaveBeenCalledTimes(2);
+      expect(stderr.join("")).toContain("Unexpected end of JSON input");
       expect(JSON.parse(stdout.join(""))).toEqual(routedOutput);
       expect(getExitCode()).toBeUndefined();
     });
@@ -413,6 +456,25 @@ describe("ingest-token create", () => {
       const errorText = stderr.join("");
       expect(errorText).toContain("did not finish after 20 minutes");
       expect(errorText).toContain("Run the same command again");
+    });
+
+    test("caps the final sleep so the last poll lands on the deadline", async () => {
+      createUpgrading();
+      const wakeTimes: number[] = [];
+      getIngestTokenFn.mockImplementation(() => {
+        wakeTimes.push(clock);
+        clock += 25_000;
+        return Promise.resolve(stillUpgrading);
+      });
+      const { context, getExitCode } = createMockContext();
+      await create.call(context, waitFlags, deps);
+
+      const lastSleep = sleepFn.mock.calls.at(-1)![0];
+      expect(getExitCode()).toBe(1);
+      expect(getIngestTokenFn).toHaveBeenCalledTimes(15);
+      expect(lastSleep).toBe(10_000);
+      expect(lastSleep).toBeLessThan(pollIntervalMs);
+      expect(wakeTimes.at(-1)).toBe(upgradeTimeoutMs);
     });
   });
 });
