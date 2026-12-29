@@ -55,6 +55,8 @@ export const INTEGRATION_TIMEOUT = {
   graphRebuild: 30_000,
   /** Poll until queryable or ingested after creation. */
   materialization: 90_000,
+  /** Several background jobs in a row, each followed to its end (reference-table loads). */
+  backgroundJobs: 300_000,
 } as const;
 
 /** Poll budget for materialization-tier tests; keep below `INTEGRATION_TIMEOUT.materialization`. */

@@ -14,6 +14,7 @@ import {
   MonitorActionApi,
   MonitorMuteApi,
   MonitorApi,
+  ReferenceTablesApi,
   TagsApi,
   TagValuesApi,
   UsersApi,
@@ -40,6 +41,7 @@ export class ObserveRestSDK {
   public externalSharesApi: ExternalSharesApi;
   public ingestTokensApi: IngestTokensApi;
   public usersApi: UsersApi;
+  public referenceTablesApi: ReferenceTablesApi;
 
   constructor(_config: Config) {
     const config = createApiConfiguration(_config);
@@ -62,5 +64,6 @@ export class ObserveRestSDK {
     this.externalSharesApi = new ExternalSharesApi(config);
     this.ingestTokensApi = new IngestTokensApi(config);
     this.usersApi = new UsersApi(config);
+    this.referenceTablesApi = new ReferenceTablesApi(config);
   }
 }

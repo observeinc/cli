@@ -17,6 +17,7 @@ import { listAllTrackedTables } from "../src/rest/inbound-share/list-all-tracked
 import { listIngestTokens } from "../src/rest/ingest-token/list-ingest-tokens";
 import { listDatastreams } from "../src/gql/datastream/list-datastreams";
 import { listDatasets } from "../src/rest/dataset/list-datasets";
+import { listReferenceTables } from "../src/rest/reference-table/list-reference-tables";
 import { listSkills } from "../src/rest/skill/list-skills";
 import { listSourceDatasets } from "../src/rest/source-dataset/list-source-datasets";
 import { errorType } from "../src/lib/format-error";
@@ -25,6 +26,7 @@ import {
   cleanupIngestToken,
   deleteDataset,
   deleteDatastream,
+  deleteReferenceTable,
   deleteSkill,
   deleteSourceDataset,
   untrackTrackedShareTable,
@@ -117,6 +119,24 @@ const SWEEPERS: readonly Sweeper[] = [
       }),
     remove: (config, sourceDataset) =>
       deleteSourceDataset(config, sourceDataset.id),
+  },
+  {
+    // Matched by table name; a table's dataset, `Reference Tables/<name>`, goes with it.
+    type: "reference-table",
+    list: (config) =>
+      paginate(async (offset) => {
+        const { referenceTables } = await listReferenceTables({
+          config,
+          limit: PAGE_SIZE,
+          offset,
+        });
+        return referenceTables.flatMap((table) =>
+          table.id === undefined
+            ? []
+            : [{ id: table.id, name: table.name ?? "" }],
+        );
+      }),
+    remove: (config, table) => deleteReferenceTable(config, table.id),
   },
   {
     type: "datastream",
