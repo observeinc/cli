@@ -14,6 +14,7 @@ import { FetchError, ResponseError } from "../../rest/generated/runtime";
 const POLL_INTERVAL_MS = 60_000;
 const UPGRADE_TIMEOUT_MINUTES = 20;
 const UPGRADE_TIMEOUT_MS = UPGRADE_TIMEOUT_MINUTES * 60_000;
+const POLL_REQUEST_TIMEOUT_MS = 30_000;
 
 interface CreateIngestTokenFlags {
   name?: string;
@@ -52,12 +53,18 @@ function hasTransientNetworkCode(error: unknown) {
 
 function isTransientPollError(error: unknown) {
   if (error instanceof FetchError || error instanceof SyntaxError) return true;
-  if (error instanceof TypeError) {
-    return (
-      error.message === "terminated" ||
-      hasTransientNetworkCode(error) ||
-      hasTransientNetworkCode(error.cause)
-    );
+  if (
+    error instanceof Error &&
+    (error.name === "AbortError" || error.name === "TimeoutError")
+  ) {
+    return true;
+  }
+  if (error instanceof TypeError && error.message === "terminated") return true;
+  if (
+    hasTransientNetworkCode(error) ||
+    (error instanceof Error && hasTransientNetworkCode(error.cause))
+  ) {
+    return true;
   }
   if (!(error instanceof ResponseError)) return false;
   const { status } = error.response;
@@ -91,11 +98,20 @@ async function waitForRouted({
     if (remaining <= 0) return undefined;
 
     await sleep(Math.min(POLL_INTERVAL_MS, remaining));
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () =>
+        controller.abort(
+          new DOMException("The operation timed out.", "TimeoutError"),
+        ),
+      POLL_REQUEST_TIMEOUT_MS,
+    );
     try {
       current = await getIngestTokenImpl({
         config,
         id: created.id,
         expand: false,
+        signal: controller.signal,
       });
       if (current.routingMode === IngestTokenRoutingMode.LegacyDirect) {
         progress(`Routing mode is ${current.routingMode}.`);
@@ -107,6 +123,8 @@ async function waitForRouted({
           ? error.cause.message || error.message
           : await formatApiError(error);
       progress(`Check failed (${reason}).`);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

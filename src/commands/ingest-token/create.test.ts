@@ -322,6 +322,7 @@ describe("ingest-token create", () => {
         config,
         id: upgrading.id,
         expand: false,
+        signal: expect.any(AbortSignal),
       });
       expect(sleepFn.mock.calls.map(([ms]) => ms)).toEqual([
         pollIntervalMs,
@@ -431,6 +432,31 @@ describe("ingest-token create", () => {
           }),
         "body read failed",
       ],
+      [
+        "a plain Error with a network code",
+        () => Object.assign(new Error("socket reset"), { code: "ECONNRESET" }),
+        "socket reset",
+      ],
+      [
+        "a plain Error with a coded socket cause",
+        () =>
+          new Error("body read failed", {
+            cause: Object.assign(new Error("socket closed"), {
+              code: "UND_ERR_SOCKET",
+            }),
+          }),
+        "body read failed",
+      ],
+      [
+        "a poll request timeout",
+        () => new DOMException("The operation timed out.", "TimeoutError"),
+        "The operation timed out.",
+      ],
+      [
+        "an aborted poll request",
+        () => new DOMException("Aborted", "AbortError"),
+        "Aborted",
+      ],
     ])(
       "keeps polling after %s mid-body",
       async (_name, makeError, expectedStderr) => {
@@ -463,6 +489,20 @@ describe("ingest-token create", () => {
       expect(getExitCode()).toBe(1);
       expect(getIngestTokenFn).toHaveBeenCalledTimes(1);
       expect(stderr.join("")).toContain("Error: bad arg");
+      expect(stdout).toEqual([]);
+    });
+
+    test("fails immediately on a plain Error without a network code", async () => {
+      createUpgrading();
+      getIngestTokenFn.mockImplementationOnce(() =>
+        Promise.reject(new Error("unexpected bug")),
+      );
+      const { context, stdout, stderr, getExitCode } = createMockContext();
+      await create.call(context, waitFlags, deps);
+
+      expect(getExitCode()).toBe(1);
+      expect(getIngestTokenFn).toHaveBeenCalledTimes(1);
+      expect(stderr.join("")).toContain("Error: unexpected bug");
       expect(stdout).toEqual([]);
     });
 
