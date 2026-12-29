@@ -117,6 +117,10 @@ export async function remove(
       writer.error(
         "A poller or filedrop still ingests into this dataset. Remove it first; --force does not skip this.",
       );
+    } else if (type === "dataset_in_use") {
+      writer.error(
+        "An ingest pipeline binding still writes to this dataset. Delete the binding or point it at another dataset, wait for that to finish, then retry; --force does not skip this.",
+      );
     }
     process.exitCode = 1;
   }
@@ -165,8 +169,9 @@ export const deleteCommand = defineCommand({
       "",
       "The delete is refused while other datasets, dashboards or worksheets",
       "depend on it (use --force to delete anyway), while an enabled ingest token",
-      "still sends to it, or while a poller or filedrop still ingests to it.",
-      "--force does not skip the last two.",
+      "still sends to it, while a poller or filedrop still ingests to it, or while",
+      "an ingest pipeline binding still writes to it.",
+      "--force does not skip the last three.",
       "",
       "Deleting a dataset from an older multi-type source also deletes the",
       "datasets created with it.",

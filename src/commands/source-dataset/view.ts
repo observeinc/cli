@@ -58,6 +58,8 @@ export async function view(
     const ingest = dataset.dataSource.ingest;
     const viewData = {
       id: dataset.id,
+      kind: dataset.dataSource.kind,
+      bindingCount: dataset.dataSource.pipeline?.bindingCount,
       type: ingest?.schemaType,
       storage: ingest?.storage,
       ingestStatus: dataset.ingestStatus,

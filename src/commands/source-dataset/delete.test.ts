@@ -150,4 +150,22 @@ describe("source-dataset delete", () => {
     expect(stderr.join("")).toContain("A poller or filedrop still ingests");
     expect(stderr.join("")).toContain("--force does not skip this");
   });
+
+  test("says to delete or move the pipeline binding when one still writes", async () => {
+    deleteFn.mockImplementationOnce(() =>
+      Promise.reject(
+        apiError(409, "dataset_in_use", "1 pipeline binding writes here"),
+      ),
+    );
+    const { context, stderr, getExitCode } = createMockContext();
+    await remove.call(context, { yes: true }, "41000002", depsWith(true));
+    expect(getExitCode()).toBe(1);
+    const err = stderr.join("");
+    const hintAt = err.indexOf("Delete the binding or point it at another");
+    expect(err).toContain("1 pipeline binding writes here");
+    expect(hintAt).toBeGreaterThan(
+      err.indexOf("1 pipeline binding writes here"),
+    );
+    expect(err).toContain("--force does not skip this");
+  });
 });

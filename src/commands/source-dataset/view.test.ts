@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { getSourceDataset } from "../../rest/source-dataset/get-source-dataset";
 import { view } from "./view";
-import { apiError, loadConfigStub, sourceDatasetStub } from "./test-fixtures";
+import {
+  apiError,
+  loadConfigStub,
+  pipelineDatasetStub,
+  sourceDatasetStub,
+} from "./test-fixtures";
 
 suppressAnsiColor();
 
@@ -53,6 +58,38 @@ describe("source-dataset view", () => {
     expect(out).toContain("4242");
     expect(out).toContain("99999");
     expect(out).not.toContain("512");
+  });
+
+  test("shows the kind and a zero binding count of a pipeline dataset", async () => {
+    getFn.mockImplementationOnce(() => Promise.resolve(pipelineDatasetStub()));
+    const { context, stdout } = createMockContext();
+    await view.call(context, {}, "41000002", deps);
+    const out = stdout.join("\n");
+    expect(out).toMatch(/^Kind +Pipeline$/m);
+    expect(out).toMatch(/^Binding Count +0$/m);
+  });
+
+  test("shows the kind and no binding count of an ingest dataset", async () => {
+    const { context, stdout } = createMockContext();
+    await view.call(context, {}, "41000001", deps);
+    const out = stdout.join("\n");
+    expect(out).toMatch(/^Kind +Ingest$/m);
+    expect(out).not.toContain("Binding Count");
+  });
+
+  test("csv and json carry the data source of a pipeline dataset", async () => {
+    getFn.mockImplementationOnce(() => Promise.resolve(pipelineDatasetStub()));
+    const csv = createMockContext();
+    await view.call(csv.context, { format: "csv" }, "41000002", deps);
+    const lines = csv.stdout.join("").split("\n");
+    expect(lines).toContain("dataSource.kind,Pipeline");
+    expect(lines).toContain("dataSource.ingest,");
+    expect(lines).toContain("dataSource.pipeline.bindingCount,0");
+
+    getFn.mockImplementationOnce(() => Promise.resolve(pipelineDatasetStub()));
+    const json = createMockContext();
+    await view.call(json.context, { json: true }, "41000002", deps);
+    expect(JSON.parse(json.stdout.join(""))).toEqual(pipelineDatasetStub());
   });
 
   test("gives a not-found message on 404", async () => {

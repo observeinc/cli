@@ -3,7 +3,12 @@ import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import { FEATURE_NOT_ENABLED_MESSAGE } from "../../lib/format-error";
 import type { listSourceDatasets } from "../../rest/source-dataset/list-source-datasets";
 import { list } from "./list";
-import { apiError, loadConfigStub, sourceDatasetStub } from "./test-fixtures";
+import {
+  apiError,
+  loadConfigStub,
+  pipelineDatasetStub,
+  sourceDatasetStub,
+} from "./test-fixtures";
 
 suppressAnsiColor();
 
@@ -78,6 +83,58 @@ describe("source-dataset list", () => {
     expect(out).toContain("98765");
     expect(out).toContain("BYTES (1H)");
     expect(out).not.toContain("Logs/checkout");
+  });
+
+  describe("with a pipeline dataset in the page", () => {
+    beforeEach(() => {
+      listFn.mockImplementationOnce(() =>
+        Promise.resolve({
+          sourceDatasets: [pipelineDatasetStub(), sourceDatasetStub()],
+          meta: { totalCount: 2 },
+        }),
+      );
+    });
+
+    test("--fields kind shows the kind of each row", async () => {
+      const { context, stdout } = createMockContext();
+      await list.call(
+        context,
+        { limit: 100, fields: ["id", "label", "kind"] },
+        deps,
+      );
+      const out = stdout.join("\n");
+      expect(out).toMatch(/ID\s+NAME\s+KIND/);
+      expect(out).toMatch(/41000002\s+Logs\/checkout-parsed\s+Pipeline/);
+      expect(out).toMatch(/41000001\s+Logs\/checkout\s+Ingest/);
+    });
+
+    test("the default table lists it without a KIND column", async () => {
+      const { context, stdout, getExitCode } = createMockContext();
+      await list.call(context, { limit: 100 }, deps);
+      const out = stdout.join("\n");
+      expect(getExitCode()).toBeUndefined();
+      expect(out).toContain("Logs/checkout-parsed");
+      expect(out).toContain("TYPE");
+      expect(out).not.toContain("KIND");
+    });
+
+    test("csv and json carry its data source", async () => {
+      const csv = createMockContext();
+      await list.call(csv.context, { limit: 100, format: "csv" }, deps);
+      expect(csv.stdout.join("")).toContain(
+        '"{""kind"":""Pipeline"",""ingest"":null,""pipeline"":{""bindingCount"":0},""shareIn"":null}"',
+      );
+
+      listFn.mockImplementationOnce(() =>
+        Promise.resolve({
+          sourceDatasets: [pipelineDatasetStub()],
+          meta: { totalCount: 1 },
+        }),
+      );
+      const json = createMockContext();
+      await list.call(json.context, { limit: 100, json: true }, deps);
+      expect(JSON.parse(json.stdout.join(""))).toEqual([pipelineDatasetStub()]);
+    });
   });
 
   test("does not expand for the default columns", async () => {

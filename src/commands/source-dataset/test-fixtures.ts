@@ -67,6 +67,22 @@ export function sourceDatasetStub(
   };
 }
 
+export function pipelineDatasetStub(
+  overrides: Partial<SourceDatasetResource> = {},
+): SourceDatasetResource {
+  return sourceDatasetStub({
+    id: "41000002",
+    label: "Logs/checkout-parsed",
+    dataSource: {
+      kind: SourceDatasetKindRead.Pipeline,
+      ingest: null,
+      pipeline: { bindingCount: 0 },
+      shareIn: null,
+    },
+    ...overrides,
+  });
+}
+
 export function apiError(status: number, type: string, message: string) {
   return new ResponseError(
     new Response(JSON.stringify({ type, message }), {

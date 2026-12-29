@@ -38,6 +38,7 @@ const SORT_FIELDS = ["label", "id", "createdAt", "updatedAt"] as const;
 const AVAILABLE_FIELDS = [
   "id",
   "label",
+  "kind",
   "type",
   "storage",
   "status",
@@ -73,6 +74,7 @@ const FIELD_COLUMNS = {
     format: (value) => chalk.cyan(value),
   }),
   label: col.accessor((row) => row.label, { header: "NAME" }),
+  kind: col.accessor((row) => row.dataSource.kind, { header: "KIND" }),
   type: col.accessor((row) => row.dataSource.ingest?.schemaType ?? "", {
     header: "TYPE",
     format: (value) => chalk.dim(value),

@@ -18,12 +18,19 @@ import {
   parseRetentionDays,
 } from "./parse";
 
+// The kinds --kind accepts. buildCreateBody must handle each one.
+const CREATE_KINDS = [
+  SourceDatasetKind.Ingest,
+  SourceDatasetKind.Pipeline,
+] as const;
+
 interface CreateSourceDatasetFlags {
   label: string;
   description?: string;
   icon?: string;
   objectTag?: ObjectTags[];
   retentionDays?: number;
+  kind?: (typeof CREATE_KINDS)[number];
   schemaType?: SourceDatasetSchemaType;
   storage?: DatasetStorage;
   storageIntegrationId?: string;
@@ -33,6 +40,19 @@ interface CreateSourceDatasetFlags {
 export function buildCreateBody(
   flags: CreateSourceDatasetFlags,
 ): SourceDatasetCreateRequest {
+  const isPipeline = flags.kind === SourceDatasetKind.Pipeline;
+  if (isPipeline) {
+    const ingestOnlyFlags = [
+      flags.schemaType !== undefined && "--schema-type",
+      flags.storage !== undefined && "--storage",
+      flags.storageIntegrationId !== undefined && "--storage-integration-id",
+    ].filter((name) => name !== false);
+    if (ingestOnlyFlags.length > 0) {
+      throw new Error(
+        `--kind Pipeline cannot be used with ${ingestOnlyFlags.join(", ")}`,
+      );
+    }
+  }
   if (
     flags.storageIntegrationId !== undefined &&
     flags.storage !== DatasetStorage.Iceberg
@@ -55,18 +75,28 @@ export function buildCreateBody(
   if (flags.retentionDays !== undefined) {
     body.dataRetentionDays = flags.retentionDays;
   }
-  if (flags.schemaType !== undefined || flags.storage !== undefined) {
-    body.dataSource = {
-      kind: SourceDatasetKind.Ingest,
-      ingest: {
-        storage: flags.storage,
-        schemaType: flags.schemaType,
-        iceberg:
-          flags.storageIntegrationId !== undefined
-            ? { storageIntegrationId: flags.storageIntegrationId }
-            : undefined,
-      },
-    };
+  const kind = flags.kind ?? SourceDatasetKind.Ingest;
+  switch (kind) {
+    case SourceDatasetKind.Pipeline:
+      body.dataSource = { kind, pipeline: {} };
+      break;
+    case SourceDatasetKind.Ingest:
+      if (flags.schemaType !== undefined || flags.storage !== undefined) {
+        body.dataSource = {
+          kind,
+          ingest: {
+            storage: flags.storage,
+            schemaType: flags.schemaType,
+            iceberg:
+              flags.storageIntegrationId !== undefined
+                ? { storageIntegrationId: flags.storageIntegrationId }
+                : undefined,
+          },
+        };
+      }
+      break;
+    default:
+      kind satisfies never;
   }
   return body;
 }
@@ -165,6 +195,12 @@ export const createCommand = defineCommand({
         brief: "Retention override in days (requires a workspace admin)",
         optional: true,
       },
+      kind: {
+        kind: "enum",
+        values: CREATE_KINDS,
+        brief: "How the dataset gets its data (default Ingest)",
+        optional: true,
+      },
       schemaType: {
         kind: "enum",
         values: Object.values(SourceDatasetSchemaType),
@@ -197,11 +233,15 @@ export const createCommand = defineCommand({
     fullDescription: [
       "Create a source dataset via the /v1/source-datasets REST API.",
       "",
-      "Signal type, storage and storage integration cannot be changed later.",
+      "Kind, signal type, storage and storage integration cannot be changed later.",
       "Find the storage integration id with `observe storage-integration list`.",
       "",
-      "Example:",
+      "A Pipeline dataset is the destination of an ingest pipeline binding.",
+      "It has no signal type or storage choice.",
+      "",
+      "Examples:",
       "  observe source-dataset create --label Logs/checkout --schema-type OtelLogs",
+      "  observe source-dataset create --label Logs/checkout-parsed --kind Pipeline",
     ].join("\n"),
   },
 });
