@@ -123,6 +123,18 @@ const HINT_BY_ERROR_TYPE = new Map([
     "version_in_use",
     "A binding still uses this version. Find it with `observe ingest-pipeline binding list`, delete it or move it to another version, then retry.",
   ],
+  [
+    "not_pipeline_dataset",
+    "Use the ID of a pipeline dataset. Create one with `observe source-dataset create --kind Pipeline --label <label>`.",
+  ],
+  [
+    "no_catch_all_dataset",
+    "A source dataset of the same input schema type must exist for the data that the binding does not take. Create one with `observe source-dataset create --schema-type <type> --label <label>`, then retry.",
+  ],
+  [
+    "binding_busy",
+    "An earlier change to this binding is not finished. Check it with `observe ingest-pipeline binding view <bindingId>`, then retry.",
+  ],
 ]);
 
 export async function failWithPipelineError({
