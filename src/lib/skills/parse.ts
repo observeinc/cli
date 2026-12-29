@@ -15,6 +15,11 @@ export interface ParsedSkill {
   userInvocable?: boolean;
   /** `disable-model-invocation` frontmatter field, if present (default: false). */
   disableModelInvocation?: boolean;
+  /**
+   * `metadata.observe-status` frontmatter field, if present. `beta` marks a
+   * Beta skill, published only on the `beta` branch of the skills repo.
+   */
+  observeStatus?: string;
   /** Markdown body after the frontmatter block. */
   body: string;
   /** The full, unmodified SKILL.md (frontmatter + body). */
@@ -42,9 +47,22 @@ export function parseSkillMarkdown(raw: string): ParsedSkill {
     description: fm.description.trim(),
     userInvocable: boolField(fm["user-invocable"]),
     disableModelInvocation: boolField(fm["disable-model-invocation"]),
+    observeStatus: observeStatusField(fm.metadata),
     body: content,
     raw,
   };
+}
+
+/** Whether the skill carries the Beta marker (`metadata.observe-status: beta`). */
+export function isBetaSkill(skill: ParsedSkill): boolean {
+  return skill.observeStatus === "beta";
+}
+
+/** Read `observe-status` from the `metadata` map when it is a string. */
+function observeStatusField(metadata: unknown): string | undefined {
+  if (typeof metadata !== "object" || metadata === null) return undefined;
+  const value = (metadata as Record<string, unknown>)["observe-status"];
+  return typeof value === "string" ? value : undefined;
 }
 
 /** Return a frontmatter value only when it is a boolean, else undefined. */

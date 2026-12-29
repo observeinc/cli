@@ -3,7 +3,7 @@
  * cache it locally, so `list` / `install` / `update` can see the full catalog
  * and read any skill's complete file set from one cheap request.
  *
- * The archive comes from codeload (see `GITHUB_SKILLS_ARCHIVE_URL`), which
+ * The archive comes from codeload (see `githubSkillsArchiveUrl`), which
  * serves an ETag and honors `If-None-Match`. We store the ETag alongside the
  * extracted repo and send it on the next fetch: a `304` reuses the extract
  * untouched; a `200` re-extracts and stores the new ETag. Fetching raw rather
@@ -23,7 +23,7 @@ import {
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { parseTar } from "nanotar";
-import { GITHUB_SKILLS_ARCHIVE_URL } from "../constants";
+import { githubSkillsArchiveUrl, type SkillsBranch } from "../constants";
 import { getConfigDir } from "../config";
 import { parseSkillMarkdown } from "./parse";
 import { SKILL_NAME_PATTERN } from "./bundled";
@@ -35,9 +35,14 @@ export interface BundledRepo {
   etag: string;
 }
 
-/** Default cache location: `~/.observe/cache/skills/`. */
-function defaultCacheDir(): string {
-  return join(getConfigDir(), "cache", "skills");
+/**
+ * Default cache location per branch: `~/.observe/cache/skills/` for `main`,
+ * `~/.observe/cache/skills/beta/` for `beta`. Each holds its own `repo/` extract
+ * and `etag`, so switching branches never invalidates the other's cache.
+ */
+function defaultCacheDir(branch: SkillsBranch): string {
+  const root = join(getConfigDir(), "cache", "skills");
+  return branch === "main" ? root : join(root, branch);
 }
 
 /**
@@ -49,6 +54,8 @@ function defaultCacheDir(): string {
  */
 export async function getBundledRepo(
   opts: {
+    /** Branch of the skills repo to read (default `main`). */
+    branch?: SkillsBranch;
     signal?: AbortSignal;
     /** Override the cache directory. */
     cacheDir?: string;
@@ -56,7 +63,8 @@ export async function getBundledRepo(
     fetchImpl?: typeof fetch;
   } = {},
 ): Promise<BundledRepo> {
-  const cacheDir = opts.cacheDir ?? defaultCacheDir();
+  const branch = opts.branch ?? "main";
+  const cacheDir = opts.cacheDir ?? defaultCacheDir(branch);
   const fetchImpl = opts.fetchImpl ?? fetch;
 
   const etagPath = join(cacheDir, "etag");
@@ -74,7 +82,7 @@ export async function getBundledRepo(
     headers["If-None-Match"] = storedEtag;
   }
 
-  const response = await fetchImpl(GITHUB_SKILLS_ARCHIVE_URL, {
+  const response = await fetchImpl(githubSkillsArchiveUrl(branch), {
     headers,
     signal: opts.signal,
   });

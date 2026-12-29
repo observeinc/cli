@@ -43,14 +43,25 @@ export const INSTALL_SCRIPT_URL = `https://raw.githubusercontent.com/${GITHUB_RE
 export const MANDATORY_SKILLS = ["observe-cli", "generate-opal"] as const;
 
 // Public repo of Observe-curated ("bundled") skills. Skills live under
-// skills/<name>/SKILL.md on the main branch.
+// skills/<name>/SKILL.md. `main` holds GA skills; `beta` holds the same GA
+// skills plus Beta skills, which the CLI reads only with `--allow-beta`.
 export const GITHUB_SKILLS_REPO = "observeinc/skills";
-export const GITHUB_SKILLS_RAW_BASE = `https://raw.githubusercontent.com/${GITHUB_SKILLS_REPO}/main/skills`;
+export type SkillsBranch = "main" | "beta";
 
-// Tarball of the whole skills repo at `main`, used to fetch the full catalog
-// and every skill's files in one request. codeload serves an ETag and honors
-// `If-None-Match` (304), and is not subject to the api.github.com rate limit.
-export const GITHUB_SKILLS_ARCHIVE_URL = `https://codeload.github.com/${GITHUB_SKILLS_REPO}/tar.gz/main`;
+/** Base URL for raw files under `skills/` on the given branch. */
+export function githubSkillsRawBase(branch: SkillsBranch): string {
+  return `https://raw.githubusercontent.com/${GITHUB_SKILLS_REPO}/${branch}/skills`;
+}
+
+/**
+ * Tarball of the whole skills repo at the given branch, used to fetch the full
+ * catalog and every skill's files in one request. codeload serves an ETag and
+ * honors `If-None-Match` (304), and is not subject to the api.github.com rate
+ * limit.
+ */
+export function githubSkillsArchiveUrl(branch: SkillsBranch): string {
+  return `https://codeload.github.com/${GITHUB_SKILLS_REPO}/tar.gz/${branch}`;
+}
 
 export const TELEMETRY_TOKEN =
   typeof OBSERVE_INGEST_TOKEN !== "undefined"

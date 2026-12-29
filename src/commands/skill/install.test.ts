@@ -1,10 +1,19 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import { SkillVisibility, type SkillResource } from "../../rest/generated";
-import type { BundledRepo } from "../../lib/skills/bundled-repo";
+import {
+  listBundledCatalog,
+  readBundledSkillFiles,
+  type BundledRepo,
+} from "../../lib/skills/bundled-repo";
 import type { Agent } from "../../lib/skills/agents";
 import type { InstallResult } from "../../lib/skills/install-target";
 import { installSkills } from "./install";
+import {
+  BETA_SKILL,
+  GA_SKILL,
+  createSkillBranches,
+} from "./skill-branches.fixture";
 
 const HOME = "/fake/home";
 const CWD = "/fake/repo";
@@ -322,5 +331,69 @@ describe("skill install — project", () => {
     expect(out).toContain("Installed 1 skill to ./.agents/skills:");
     expect(out).toContain("  alert-investigation");
     expect(out).toContain("Symlinked into ./.claude/skills.");
+  });
+});
+
+describe("skill install — beta skills", () => {
+  let branches: ReturnType<typeof createSkillBranches>;
+  let branchDeps: typeof deps;
+  beforeEach(() => {
+    branches = createSkillBranches();
+    branchDeps = {
+      ...deps,
+      getBundledRepo: branches.getBundledRepo,
+      listBundledCatalog,
+      readBundledSkillFiles,
+    };
+  });
+  afterEach(() => branches.cleanup());
+
+  const installedNames = () =>
+    installSkillFn.mock.calls.map((call) => call[0].name);
+
+  test("--all installs only the skills on main", async () => {
+    const { context, getExitCode } = createMockContext();
+    await installSkills(context, { all: true }, [], branchDeps);
+
+    expect(getExitCode()).toBeUndefined();
+    expect(installedNames()).toEqual([GA_SKILL]);
+  });
+
+  test("a beta skill is not found without --allow-beta", async () => {
+    const { context, stderr, getExitCode } = createMockContext();
+    await installSkills(context, {}, [BETA_SKILL], branchDeps);
+
+    expect(getExitCode()).toBe(1);
+    expect(stderr.join("")).toContain(`Skill not found: ${BETA_SKILL}`);
+    expect(installSkillFn).not.toHaveBeenCalled();
+  });
+
+  test("--allow-beta installs a beta skill from the beta branch", async () => {
+    const { context, getExitCode } = createMockContext();
+    await installSkills(context, { allowBeta: true }, [BETA_SKILL], branchDeps);
+
+    expect(getExitCode()).toBeUndefined();
+    expect(branches.branchesRead).toEqual(["beta"]);
+    expect(installedNames()).toEqual([BETA_SKILL]);
+  });
+
+  test.each([
+    [{ all: true }, "--all"],
+    [{ userDefined: true }, "--user-defined"],
+  ])("--allow-beta is rejected with %p", async (flags, flagName) => {
+    const { context, stderr, getExitCode } = createMockContext();
+    await installSkills(
+      context,
+      { ...flags, allowBeta: true },
+      [BETA_SKILL],
+      branchDeps,
+    );
+
+    expect(getExitCode()).toBe(1);
+    expect(stderr.join("")).toContain(
+      `--allow-beta cannot be used with ${flagName}`,
+    );
+    expect(branches.branchesRead).toEqual([]);
+    expect(installSkillFn).not.toHaveBeenCalled();
   });
 });

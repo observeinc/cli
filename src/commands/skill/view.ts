@@ -11,6 +11,7 @@ import { formatApiError } from "../../lib/format-error";
 import { muteStatusWriter, type Writer } from "../../lib/writer";
 import { renderObject } from "../../lib/formatters/object";
 import { renderAsCSV } from "../../lib/formatters/csv";
+import type { SkillsBranch } from "../../lib/constants";
 
 type OutputFormat = "json" | "csv";
 
@@ -20,6 +21,7 @@ interface ViewSkillFlags {
   content?: boolean;
   userDefined?: boolean;
   path?: string;
+  allowBeta?: boolean;
 }
 
 export interface ViewSkillDeps {
@@ -62,6 +64,15 @@ export async function view(
   const isStructuredOutput =
     format === "json" || format === "csv" || flags.content === true;
   const writer = muteStatusWriter(_writer, { muted: isStructuredOutput });
+  const allowBeta = flags.allowBeta === true;
+  const branch: SkillsBranch = allowBeta ? "beta" : "main";
+
+  // User-defined skills have no beta branch.
+  if (allowBeta && flags.userDefined) {
+    writer.error("--allow-beta cannot be used with --user-defined");
+    process.exitCode = 1;
+    return;
+  }
 
   // --path prints one supporting file from a bundled skill's directory,
   // verbatim. It is bundled-only and skips frontmatter parsing.
@@ -73,6 +84,7 @@ export async function view(
         userDefined: flags.userDefined === true,
         name: skill,
         path: flags.path,
+        branch,
       },
       writer,
       fetchBundledSkillPathImpl,
@@ -87,7 +99,7 @@ export async function view(
     // --user-defined looks up a user-defined skill by id via the REST API.
     const skillView = flags.userDefined
       ? await loadUserDefinedSkillView(skill, loadConfigImpl)
-      : await loadBundledSkillView(skill, fetchBundledSkillImpl);
+      : await loadBundledSkillView(skill, branch, fetchBundledSkillImpl);
 
     if (!skillView) {
       writer.error(`Skill not found: ${skill}`);
@@ -109,11 +121,13 @@ async function viewBundledPath(
     userDefined,
     name,
     path,
+    branch,
   }: {
     format?: OutputFormat;
     userDefined: boolean;
     name: string;
     path: string;
+    branch: SkillsBranch;
   },
   writer: Writer,
   fetchBundledSkillPathImpl: typeof fetchBundledSkillPath,
@@ -125,7 +139,7 @@ async function viewBundledPath(
   }
 
   try {
-    const content = await fetchBundledSkillPathImpl(name, path);
+    const content = await fetchBundledSkillPathImpl(name, path, { branch });
     if (content === null) {
       writer.error(`File not found: ${name}/${path}`);
       process.exit(1);
@@ -176,9 +190,10 @@ async function loadUserDefinedSkillView(
 
 async function loadBundledSkillView(
   name: string,
+  branch: SkillsBranch,
   fetchBundledSkillImpl: typeof fetchBundledSkill,
 ): Promise<SkillView | null> {
-  const skill = await fetchBundledSkillImpl(name);
+  const skill = await fetchBundledSkillImpl(name, { branch });
   if (!skill) return null;
 
   // `--content` and `record.content` expose the body (the instructions to
@@ -272,6 +287,13 @@ export const viewCommand = defineCommand({
         kind: "boolean",
         brief: "Print only the raw skill content (markdown body)",
         optional: true,
+      },
+      allowBeta: {
+        kind: "boolean",
+        brief:
+          "View beta skills too. These are still being refined and may not work as expected.",
+        optional: true,
+        hidden: true,
       },
     },
     aliases: {},

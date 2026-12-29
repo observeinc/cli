@@ -14,7 +14,7 @@ import {
   listBundledCatalog,
   readBundledSkillFiles,
 } from "./bundled-repo";
-import { GITHUB_SKILLS_ARCHIVE_URL } from "../constants";
+import { githubSkillsArchiveUrl } from "../constants";
 
 const SKILL_ALPHA = `---
 name: alpha
@@ -98,7 +98,7 @@ describe("getBundledRepo", () => {
     const repo = await getBundledRepo({ cacheDir, fetchImpl });
 
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.url).toBe(GITHUB_SKILLS_ARCHIVE_URL);
+    expect(calls[0]!.url).toBe(githubSkillsArchiveUrl("main"));
     expect(calls[0]!.headers["If-None-Match"]).toBeUndefined();
 
     expect(repo.etag).toBe('"v1"');

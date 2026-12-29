@@ -56,8 +56,9 @@ const fetchBundledSkillFn = mock((_name: string) =>
 );
 
 let bundledPathToReturn: string | null;
-const fetchBundledSkillPathFn = mock((_name: string, _path: string) =>
-  Promise.resolve(bundledPathToReturn),
+const fetchBundledSkillPathFn = mock(
+  (_name: string, _path: string, _opts?: { branch?: string }) =>
+    Promise.resolve(bundledPathToReturn),
 );
 
 let view: (typeof import("./view"))["view"];
@@ -205,6 +206,7 @@ describe("skill view — bundled file (--path)", () => {
     expect(fetchBundledSkillPathFn.mock.calls[0]).toEqual([
       "generate-opal",
       "references/opal-logs.md",
+      { branch: "main" },
     ]);
     expect(fetchBundledSkillFn).not.toHaveBeenCalled();
     expect(stdout.join("")).toBe("# Logs\nStep by step.\n");
@@ -281,6 +283,81 @@ describe("skill view — bundled file (--path)", () => {
       "The --path flag is only valid for bundled skills",
     );
     expect(fetchBundledSkillPathFn).not.toHaveBeenCalled();
+    expect(getSkillFn).not.toHaveBeenCalled();
+  });
+});
+
+describe("skill view — beta skills", () => {
+  // `main` lacks the beta skill; `beta` has it, as the publishing side
+  // guarantees. Each fake answers only for the branch it was asked for.
+  const betaSkill: ParsedSkill = {
+    name: "beta-skill",
+    description: "Preview skill",
+    observeStatus: "beta",
+    body: "# Beta body",
+    raw: "",
+  };
+  const betaDeps = {
+    ...deps,
+    fetchBundledSkill: (name: string, opts: { branch?: string } = {}) =>
+      Promise.resolve(
+        opts.branch === "beta" && name === betaSkill.name ? betaSkill : null,
+      ),
+    fetchBundledSkillPath: (
+      name: string,
+      path: string,
+      opts: { branch?: string } = {},
+    ) =>
+      Promise.resolve(
+        opts.branch === "beta" && name === betaSkill.name
+          ? `beta file ${path}`
+          : null,
+      ),
+  } as typeof deps;
+
+  test("is not found without --allow-beta", async () => {
+    const { context, stderr, getExitCode } = createMockContext();
+    await view.call(context, { content: true }, "beta-skill", betaDeps);
+    expect(getExitCode()).toBe(1);
+    expect(stderr.join("")).toContain("Skill not found: beta-skill");
+  });
+
+  test("prints the beta skill's content with --allow-beta", async () => {
+    const { context, stdout, getExitCode } = createMockContext();
+    await view.call(
+      context,
+      { allowBeta: true, content: true },
+      "beta-skill",
+      betaDeps,
+    );
+    expect(getExitCode()).toBeUndefined();
+    expect(stdout.join("")).toBe("# Beta body\n");
+  });
+
+  test("reads a supporting file from beta with --allow-beta --path", async () => {
+    const { context, stdout } = createMockContext();
+    await view.call(
+      context,
+      { allowBeta: true, path: "references/a.md" },
+      "beta-skill",
+      betaDeps,
+    );
+    expect(stdout.join("")).toBe("beta file references/a.md\n");
+  });
+
+  test("--allow-beta is rejected with --user-defined", async () => {
+    getSkillFn.mockClear();
+    const { context, stderr, getExitCode } = createMockContext();
+    await view.call(
+      context,
+      { allowBeta: true, userDefined: true },
+      "7291",
+      betaDeps,
+    );
+    expect(getExitCode()).toBe(1);
+    expect(stderr.join("")).toContain(
+      "--allow-beta cannot be used with --user-defined",
+    );
     expect(getSkillFn).not.toHaveBeenCalled();
   });
 });
