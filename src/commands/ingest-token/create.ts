@@ -31,8 +31,34 @@ export interface CreateIngestTokenDeps {
   now?: () => number;
 }
 
+const TRANSIENT_NETWORK_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "ECONNABORTED",
+  "EPIPE",
+  "ETIMEDOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_BODY_TIMEOUT",
+]);
+
+function hasTransientNetworkCode(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    TRANSIENT_NETWORK_ERROR_CODES.has(error.code)
+  );
+}
+
 function isTransientPollError(error: unknown) {
   if (error instanceof FetchError || error instanceof SyntaxError) return true;
+  if (error instanceof TypeError) {
+    return (
+      error.message === "terminated" ||
+      hasTransientNetworkCode(error) ||
+      hasTransientNetworkCode(error.cause)
+    );
+  }
   if (!(error instanceof ResponseError)) return false;
   const { status } = error.response;
   return status === 404 || status === 429 || status >= 500;

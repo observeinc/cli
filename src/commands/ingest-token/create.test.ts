@@ -407,6 +407,65 @@ describe("ingest-token create", () => {
       expect(getExitCode()).toBeUndefined();
     });
 
+    test.each([
+      [
+        "a Bun socket reset",
+        () =>
+          Object.assign(new TypeError("ECONNRESET: socket closed"), {
+            code: "ECONNRESET",
+          }),
+        "ECONNRESET: socket closed",
+      ],
+      [
+        "a terminated response body",
+        () => new TypeError("terminated"),
+        "terminated",
+      ],
+      [
+        "a TypeError with a coded socket cause",
+        () =>
+          new TypeError("body read failed", {
+            cause: Object.assign(new Error("socket closed"), {
+              code: "UND_ERR_SOCKET",
+            }),
+          }),
+        "body read failed",
+      ],
+    ])(
+      "keeps polling after %s mid-body",
+      async (_name, makeError, expectedStderr) => {
+        createUpgrading();
+        getIngestTokenFn
+          .mockImplementationOnce(() => Promise.reject(makeError()))
+          .mockImplementationOnce(() => Promise.resolve(routed));
+        const { context, stdout, stderr, getExitCode } = createMockContext();
+        await create.call(context, waitFlags, deps);
+
+        expect(getIngestTokenFn).toHaveBeenCalledTimes(2);
+        expect(stderr.join("")).toContain(expectedStderr);
+        expect(JSON.parse(stdout.join(""))).toEqual(routedOutput);
+        expect(getExitCode()).toBeUndefined();
+      },
+    );
+
+    test("fails immediately on a TypeError with a non-network code", async () => {
+      createUpgrading();
+      getIngestTokenFn.mockImplementationOnce(() =>
+        Promise.reject(
+          Object.assign(new TypeError("bad arg"), {
+            code: "ERR_INVALID_ARG_TYPE",
+          }),
+        ),
+      );
+      const { context, stdout, stderr, getExitCode } = createMockContext();
+      await create.call(context, waitFlags, deps);
+
+      expect(getExitCode()).toBe(1);
+      expect(getIngestTokenFn).toHaveBeenCalledTimes(1);
+      expect(stderr.join("")).toContain("Error: bad arg");
+      expect(stdout).toEqual([]);
+    });
+
     test("fails immediately on an error that is not a network or HTTP error", async () => {
       createUpgrading();
       getIngestTokenFn.mockImplementationOnce(() =>
