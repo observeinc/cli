@@ -18,13 +18,19 @@ import {
   parseRetentionDays,
 } from "./parse";
 
+// The kinds --kind accepts. buildCreateBody must handle each one.
+const CREATE_KINDS = [
+  SourceDatasetKind.Ingest,
+  SourceDatasetKind.Pipeline,
+] as const;
+
 interface CreateSourceDatasetFlags {
   label: string;
   description?: string;
   icon?: string;
   objectTag?: ObjectTags[];
   retentionDays?: number;
-  kind?: SourceDatasetKind;
+  kind?: (typeof CREATE_KINDS)[number];
   schemaType?: SourceDatasetSchemaType;
   storage?: DatasetStorage;
   storageIntegrationId?: string;
@@ -69,20 +75,28 @@ export function buildCreateBody(
   if (flags.retentionDays !== undefined) {
     body.dataRetentionDays = flags.retentionDays;
   }
-  if (isPipeline) {
-    body.dataSource = { kind: SourceDatasetKind.Pipeline, pipeline: {} };
-  } else if (flags.schemaType !== undefined || flags.storage !== undefined) {
-    body.dataSource = {
-      kind: SourceDatasetKind.Ingest,
-      ingest: {
-        storage: flags.storage,
-        schemaType: flags.schemaType,
-        iceberg:
-          flags.storageIntegrationId !== undefined
-            ? { storageIntegrationId: flags.storageIntegrationId }
-            : undefined,
-      },
-    };
+  const kind = flags.kind ?? SourceDatasetKind.Ingest;
+  switch (kind) {
+    case SourceDatasetKind.Pipeline:
+      body.dataSource = { kind, pipeline: {} };
+      break;
+    case SourceDatasetKind.Ingest:
+      if (flags.schemaType !== undefined || flags.storage !== undefined) {
+        body.dataSource = {
+          kind,
+          ingest: {
+            storage: flags.storage,
+            schemaType: flags.schemaType,
+            iceberg:
+              flags.storageIntegrationId !== undefined
+                ? { storageIntegrationId: flags.storageIntegrationId }
+                : undefined,
+          },
+        };
+      }
+      break;
+    default:
+      kind satisfies never;
   }
   return body;
 }
@@ -183,7 +197,7 @@ export const createCommand = defineCommand({
       },
       kind: {
         kind: "enum",
-        values: Object.values(SourceDatasetKind),
+        values: CREATE_KINDS,
         brief: "How the dataset gets its data (default Ingest)",
         optional: true,
       },
