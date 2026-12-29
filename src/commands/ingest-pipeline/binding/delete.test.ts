@@ -62,6 +62,10 @@ describe("ingest-pipeline binding delete", () => {
 
   test("asks with the label, says what stops, then deletes", async () => {
     const { stdout } = await runDelete({});
+    expect(getFn.mock.calls[0]![0]).toMatchObject({
+      id: "41300001",
+      expand: true,
+    });
     expect(confirmFn.mock.calls).toEqual([["Shop logs"]]);
     expect(stdout).toContain('no more data to dataset "app/shaped"');
     expect(deleteFn).toHaveBeenCalledTimes(1);

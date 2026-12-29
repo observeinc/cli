@@ -1,10 +1,11 @@
 import type { Config } from "../../lib/config";
 import { ObserveRestSDK } from "../client";
 import type {
-  PipelineBindingCreateRequest,
   PipelineBindingResource,
+  PipelinePredicateInput,
 } from "../generated";
 import type { PipelineBindingCreateBody } from "./pipeline-binding-body";
+import { asGeneratedPredicate } from "./predicate";
 
 export async function createPipelineBinding({
   config,
@@ -17,8 +18,10 @@ export async function createPipelineBinding({
 }): Promise<PipelineBindingResource> {
   const sdk = new ObserveRestSDK(config);
   return sdk.ingestPipelinesApi.createPipelineBinding({
-    pipelineBindingCreateRequest:
-      body as unknown as PipelineBindingCreateRequest,
+    pipelineBindingCreateRequest: {
+      ...body,
+      predicate: asGeneratedPredicate<PipelinePredicateInput>(body.predicate),
+    },
     expand,
   });
 }
