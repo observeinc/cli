@@ -100,8 +100,8 @@ describe("ingest-filter create", () => {
     expect(parseDropRate("0")).toBe(0);
     expect(parseDropRate("0.5")).toBe(0.5);
     expect(parseDropRate("1")).toBe(1);
-    expect(() => parseDropRate("1.1")).toThrow("between 0 and 1");
-    expect(() => parseDropRate("-0.1")).toThrow("between 0 and 1");
-    expect(() => parseDropRate("abc")).toThrow("between 0 and 1");
+    for (const value of ["", "   ", "1.1", "-0.1", "abc"]) {
+      expect(() => parseDropRate(value)).toThrow("between 0 and 1");
+    }
   });
 });

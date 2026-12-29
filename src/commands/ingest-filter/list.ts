@@ -28,6 +28,13 @@ export interface ListIngestFilterDeps {
   listIngestFilters?: typeof listIngestFilters;
 }
 
+function formatDropRate(rate: number) {
+  const pct = Number((rate * 100).toPrecision(12));
+  if (rate > 0 && pct === 0) return "<0.01%";
+  if (rate < 1 && pct === 100) return ">99.99%";
+  return `${pct}%`;
+}
+
 const col = createColumnHelper<IngestFiltersResource>();
 
 const columns = [
@@ -42,7 +49,7 @@ const columns = [
       header: "DATASET",
     },
   ),
-  col.accessor((row) => `${Math.round(row.dropRate * 100)}%`, {
+  col.accessor((row) => formatDropRate(row.dropRate), {
     header: "DROP RATE",
   }),
   col.accessor((row) => row.enabled, {
@@ -50,7 +57,10 @@ const columns = [
     format: (enabled) =>
       enabled ? chalk.green("enabled") : chalk.yellow("disabled"),
   }),
-  col.accessor((row) => row.pipeline, { header: "PIPELINE", flex: true }),
+  col.accessor((row) => row.pipeline.replace(/[\r\n]+/g, " "), {
+    header: "PIPELINE",
+    flex: true,
+  }),
 ];
 
 export async function list(

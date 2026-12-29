@@ -140,11 +140,100 @@ describe("ingest-filter list", () => {
     expect(stdout.join("")).toContain("id,label");
   });
 
+  test("formats partial drop rates without rounding to 0% or 100%", async () => {
+    listIngestFiltersFn.mockImplementationOnce(() =>
+      Promise.resolve({
+        ingestFilters: [
+          { ...filter("f1", "Zero"), dropRate: 0 },
+          { ...filter("f2", "Full"), dropRate: 1 },
+          { ...filter("f3", "Near full"), dropRate: 0.999 },
+          { ...filter("f4", "Near zero"), dropRate: 0.001 },
+          { ...filter("f5", "Eighth"), dropRate: 0.125 },
+          { ...filter("f6", "Fourteen"), dropRate: 0.14 },
+          { ...filter("f7", "Ultra near full"), dropRate: 0.9999999999999 },
+        ],
+        meta: { totalCount: 7 },
+      }),
+    );
+    const { context, stdout } = createMockContext();
+    await list.call(context, { limit: 100 }, deps);
+
+    const output = stdout.join("");
+    expect(output).toContain("0%");
+    expect(output).toContain("100%");
+    expect(output).toContain("99.9%");
+    expect(output).toContain("0.1%");
+    expect(output).toContain("12.5%");
+    expect(output).toContain("14%");
+    expect(output).toContain(">99.99%");
+  });
+
+  test("flattens multi-line pipelines onto a single table row", async () => {
+    listIngestFiltersFn.mockImplementationOnce(() =>
+      Promise.resolve({
+        ingestFilters: [
+          {
+            ...filter("f1", "Multiline"),
+            pipeline: 'filter level = "debug"\nfilter service = "x"',
+          },
+        ],
+        meta: { totalCount: 1 },
+      }),
+    );
+    const { context, stdout } = createMockContext();
+    await list.call(context, { limit: 100 }, deps);
+
+    const dataLines = stdout
+      .join("")
+      .split("\n")
+      .filter(
+        (line) => line.includes("Multiline") || line.includes('service = "x"'),
+      );
+    expect(dataLines).toHaveLength(1);
+    expect(dataLines[0]).toContain(
+      'filter level = "debug" filter service = "x"',
+    );
+  });
+
   test("prints a pagination hint when more results exist", async () => {
     const { context, stdout } = createMockContext();
     await list.call(context, { limit: 10, offset: 4 }, deps);
 
     expect(stdout.join("")).toContain("--offset 6");
+  });
+
+  test("omits the pagination hint on an exact fit", async () => {
+    listIngestFiltersFn.mockImplementationOnce(() =>
+      Promise.resolve({ ingestFilters, meta: { totalCount: 2 } }),
+    );
+    const { context, stdout } = createMockContext();
+    await list.call(context, { limit: 2 }, deps);
+
+    expect(stdout.join("")).not.toContain("--offset");
+  });
+
+  test("handles unknown totalCount with a full page and a partial page", async () => {
+    listIngestFiltersFn.mockImplementationOnce(() =>
+      Promise.resolve({ ingestFilters, meta: { totalCount: -1 } }),
+    );
+    const full = createMockContext();
+    await list.call(full.context, { limit: 2 }, deps);
+
+    const fullOut = full.stdout.join("");
+    expect(fullOut).toContain("Found 2 ingest filter(s):");
+    expect(fullOut).not.toContain("-1 total");
+    expect(fullOut).toContain("--offset 2");
+
+    listIngestFiltersFn.mockImplementationOnce(() =>
+      Promise.resolve({ ingestFilters, meta: { totalCount: -1 } }),
+    );
+    const partial = createMockContext();
+    await list.call(partial.context, { limit: 10 }, deps);
+
+    const partialOut = partial.stdout.join("");
+    expect(partialOut).toContain("Found 2 ingest filter(s):");
+    expect(partialOut).not.toContain("-1 total");
+    expect(partialOut).not.toContain("--offset");
   });
 
   test("warns on empty results", async () => {
