@@ -32,6 +32,8 @@ const SENSITIVE_FLAGS = new Set([
 const SENSITIVE_FLAGS_BY_COMMAND_GROUP = new Map<string, readonly string[]>([
   // User commands accept personal data: email, full name and IdP identity.
   ["user", ["--email", "--label", "--sso-identity", "--ssoIdentity"]],
+  // Pipeline values and filters can quote the customer's log data.
+  ["ingest-pipeline", ["--value", "--filter"]],
 ]);
 
 /**
