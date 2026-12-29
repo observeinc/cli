@@ -62,6 +62,32 @@ export function defaultSpanName(method: string, url: string): string {
   }
 }
 
+const PIPELINES_PATH = "/v1/ingest/pipelines/";
+
+/**
+ * The URL as telemetry may see it. A pipelines query can quote the customer's
+ * log data, as `filter` does, so none of it is recorded.
+ */
+function recordedUrl(url: string): string {
+  const [withoutQuery = url] = url.split("?");
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    pathname = withoutQuery;
+  }
+  return `${pathname}/`.includes(PIPELINES_PATH) ? withoutQuery : url;
+}
+
+/** Some runtimes repeat the request URL in the message of a fetch error. */
+function recordedError(error: Error, url: string, urlFull: string): Error {
+  if (url === urlFull || !error.message.includes(url)) return error;
+  const copy = new Error(error.message.replaceAll(url, () => urlFull));
+  copy.name = error.name;
+  copy.stack = error.stack?.replaceAll(url, () => urlFull);
+  return copy;
+}
+
 /**
  * `fetch` wrapper that records a CLIENT span for the request and injects W3C
  * trace context (traceparent/tracestate) into the outgoing headers, so the
@@ -83,6 +109,7 @@ export async function tracedFetch(
         ? input.toString()
         : input.url;
 
+  const urlFull = recordedUrl(url);
   const tracer = trace.getTracer(TRACER_NAME, CURRENT_CLI_VERSION);
 
   return tracer.startActiveSpan(
@@ -91,7 +118,7 @@ export async function tracedFetch(
       kind: SpanKind.CLIENT,
       attributes: {
         [ATTR_HTTP_REQUEST_METHOD]: method,
-        [ATTR_URL_FULL]: url,
+        [ATTR_URL_FULL]: urlFull,
         [ATTR_SERVER_ADDRESS]: serverAddress(url),
       },
     },
@@ -110,13 +137,16 @@ export async function tracedFetch(
         });
         return response;
       } catch (err) {
+        const recorded = recordedError(
+          err instanceof Error ? err : new Error(String(err)),
+          url,
+          urlFull,
+        );
         span.setStatus({
           code: SpanStatusCode.ERROR,
-          message: err instanceof Error ? err.message : String(err),
+          message: recorded.message,
         });
-        span.recordException(
-          err instanceof Error ? err : new Error(String(err)),
-        );
+        span.recordException(recorded);
         throw err;
       } finally {
         span.end();

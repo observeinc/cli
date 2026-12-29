@@ -14,6 +14,7 @@ import { datastreamRoutes } from "./commands/datastream/index.js";
 import { docsRoutes } from "./commands/docs/index.js";
 import { instrumentationRoutes } from "./commands/instrumentation/index.js";
 import { helpCommand } from "./commands/help.js";
+import { ingestPipelineRoutes } from "./commands/ingest-pipeline/index.js";
 import { ingestTokenRoutes } from "./commands/ingest-token/index.js";
 import { metricRoutes } from "./commands/metric/index.js";
 import { monitorRoutes } from "./commands/monitor/index.js";
@@ -58,6 +59,7 @@ export const routes = defineRoutes({
     "storage-integration": storageIntegrationRoutes,
     instrumentation: instrumentationRoutes,
     user: userRoutes,
+    "ingest-pipeline": ingestPipelineRoutes,
     cli: cliRoutes,
   },
   defaultCommand: "help",

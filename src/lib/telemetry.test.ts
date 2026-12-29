@@ -265,4 +265,38 @@ describe("redactArgv", () => {
       redactArgv(["source-dataset", "create", "--label", "Logs/checkout"]),
     ).toEqual(["source-dataset", "create", "--label", "Logs/checkout"]);
   });
+
+  test.each([
+    [
+      "space-separated",
+      ["--value", "checkout", "--value", "cart", "--filter", 'name == "a"'],
+      [
+        "--value",
+        "<REDACTED>",
+        "--value",
+        "<REDACTED>",
+        "--filter",
+        "<REDACTED>",
+      ],
+    ],
+    [
+      "equals",
+      ["--value=checkout", "--value=cart", '--filter=name == "a"'],
+      ["--value=<REDACTED>", "--value=<REDACTED>", "--filter=<REDACTED>"],
+    ],
+  ])(
+    "redacts ingest-pipeline --value and --filter (%s form)",
+    async (_form, flags, redacted) => {
+      const { redactArgv } = await import("./telemetry");
+      expect(
+        redactArgv(["ingest-pipeline", "binding", "list", ...flags, "--json"]),
+      ).toEqual(["ingest-pipeline", "binding", "list", ...redacted, "--json"]);
+    },
+  );
+
+  test("does not redact --filter on other command groups", async () => {
+    const { redactArgv } = await import("./telemetry");
+    const argv = ["source-dataset", "list", "--filter", 'label == "Logs/a"'];
+    expect(redactArgv(argv)).toEqual(argv);
+  });
 });

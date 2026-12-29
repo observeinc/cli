@@ -49,6 +49,7 @@ src/
 │   ├── datastream/     # Datastream commands (create, list, view, update)
 │   ├── docs/           # Documentation commands (search)
 │   ├── inbound-share/  # Snowflake inbound-share commands: setup, token, offers, register, shares, tables and their datasets (experimental: gated + hidden)
+│   ├── ingest-pipeline/ # Ingest pipeline commands: spec list, view, create, update, delete (experimental: gated + hidden)
 │   ├── ingest-token/   # Ingest token commands: create, view, list, update, delete (experimental: gated + hidden)
 │   ├── instrumentation/ # OpenTelemetry readiness: audit (CI lint, exit codes) (experimental)
 │   ├── metric/         # Metric commands (list, view)
