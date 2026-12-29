@@ -123,7 +123,7 @@ export async function remove(
         "An ingest pipeline binding still writes to this dataset. Delete the binding or point it at another dataset, wait for that to finish, then retry; --force does not skip this.",
       );
       writer.error(
-        `Find the binding with \`observe ingest-pipeline binding list --filter 'pipelineDataset.id == "${id}"'\` (experimental, needs ${EXPERIMENTAL_ENV_VAR}=1).`,
+        `Find the binding with \`observe ingest-pipeline binding list --filter 'pipelineDataset.id == "${id}" || copyTo.rawDataset.id == "${id}"'\` (experimental, needs ${EXPERIMENTAL_ENV_VAR}=1).`,
       );
     }
     process.exitCode = 1;
