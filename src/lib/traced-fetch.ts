@@ -65,27 +65,18 @@ export function defaultSpanName(method: string, url: string): string {
 const PIPELINES_PATH = "/v1/ingest/pipelines/";
 
 /**
- * The URL as telemetry may see it. A pipelines `filter` can quote the
- * customer's log data, so its value is redacted.
+ * The URL as telemetry may see it. A pipelines query can quote the customer's
+ * log data, as `filter` does, so none of it is recorded.
  */
 function recordedUrl(url: string): string {
+  const [withoutQuery = url] = url.split("?");
   let pathname: string;
   try {
     pathname = new URL(url).pathname;
   } catch {
-    const unparsed = `${url.split("?")[0]}/`;
-    return unparsed.includes(PIPELINES_PATH) ? unparsed.slice(0, -1) : url;
+    pathname = withoutQuery;
   }
-  const queryStart = url.indexOf("?");
-  if (queryStart === -1 || !`${pathname}/`.includes(PIPELINES_PATH)) return url;
-  const query = url
-    .slice(queryStart + 1)
-    .split("&")
-    .map((pair) =>
-      new URLSearchParams(pair).has("filter") ? "filter=<REDACTED>" : pair,
-    )
-    .join("&");
-  return `${url.slice(0, queryStart)}?${query}`;
+  return `${pathname}/`.includes(PIPELINES_PATH) ? withoutQuery : url;
 }
 
 /** Some runtimes repeat the request URL in the message of a fetch error. */

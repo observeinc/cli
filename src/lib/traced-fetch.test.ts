@@ -103,21 +103,14 @@ describe("tracedFetch url.full", () => {
     };
   }
 
-  test("redacts the filter of a pipeline list but sends it unchanged", async () => {
-    const url = `${PIPELINES}/specs?${FILTER}`;
+  test.each([
+    `${PIPELINES}/specs?${FILTER}`,
+    `${PIPELINES}/bindings?orderBy=-updatedAt&${FILTER}&limit=100&expand=true`,
+    `${PIPELINES}/specs?unknownParameter=SECRET`,
+  ])("records no query string but sends it unchanged: %s", async (url) => {
     const { sent, urlFull, everything } = await record(url);
     expect(sent).toEqual([url]);
-    expect(urlFull).toBe(`${PIPELINES}/specs?filter=<REDACTED>`);
-    expect(everything).not.toContain("SECRET");
-  });
-
-  test("keeps the other parameters as they were", async () => {
-    const url = `${PIPELINES}/bindings?orderBy=-updatedAt&${FILTER}&limit=100&expand=true`;
-    const { sent, urlFull, everything } = await record(url);
-    expect(sent).toEqual([url]);
-    expect(urlFull).toBe(
-      `${PIPELINES}/bindings?orderBy=-updatedAt&filter=<REDACTED>&limit=100&expand=true`,
-    );
+    expect(urlFull).toBe(url.split("?")[0]);
     expect(everything).not.toContain("SECRET");
   });
 
@@ -130,14 +123,12 @@ describe("tracedFetch url.full", () => {
     expect(urlFull).toBe(url);
   });
 
-  test("redacts a URL that the error message repeats", async () => {
+  test("strips the query from a URL that the error message repeats", async () => {
     const url = `${PIPELINES}/specs?${FILTER}`;
     const failure = new TypeError(`Cannot fetch ${url}`);
     const { thrown, status, events, everything } = await record(url, failure);
     expect(thrown).toBe(failure);
-    expect(status.message).toBe(
-      `Cannot fetch ${PIPELINES}/specs?filter=<REDACTED>`,
-    );
+    expect(status.message).toBe(`Cannot fetch ${PIPELINES}/specs`);
     expect(events[0]?.attributes?.["exception.type"]).toBe("TypeError");
     expect(everything).not.toContain("SECRET");
   });
