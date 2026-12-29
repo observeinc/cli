@@ -457,22 +457,64 @@ describe("ingest-token create", () => {
         () => new DOMException("Aborted", "AbortError"),
         "Aborted",
       ],
-    ])(
-      "keeps polling after %s mid-body",
-      async (_name, makeError, expectedStderr) => {
-        createUpgrading();
+    ])("keeps polling after %s", async (_name, makeError, expectedStderr) => {
+      createUpgrading();
+      getIngestTokenFn
+        .mockImplementationOnce(() => Promise.reject(makeError()))
+        .mockImplementationOnce(() => Promise.resolve(routed));
+      const { context, stdout, stderr, getExitCode } = createMockContext();
+      await create.call(context, waitFlags, deps);
+
+      expect(getIngestTokenFn).toHaveBeenCalledTimes(2);
+      expect(stderr.join("")).toContain(expectedStderr);
+      expect(JSON.parse(stdout.join(""))).toEqual(routedOutput);
+      expect(getExitCode()).toBeUndefined();
+    });
+
+    test("aborts a stalled poll after 30 seconds and retries", async () => {
+      createUpgrading();
+      const realSetTimeout = globalThis.setTimeout;
+      const realClearTimeout = globalThis.clearTimeout;
+      const timers: { handle: unknown; callback: () => void; delay: number }[] =
+        [];
+      const cleared: unknown[] = [];
+      globalThis.setTimeout = ((callback: () => void, delay: number) => {
+        const handle = { id: timers.length };
+        timers.push({ handle, callback, delay });
+        return handle;
+      }) as unknown as typeof setTimeout;
+      globalThis.clearTimeout = (handle: unknown) => {
+        cleared.push(handle);
+      };
+
+      try {
         getIngestTokenFn
-          .mockImplementationOnce(() => Promise.reject(makeError()))
+          .mockImplementationOnce(
+            ({ signal }) =>
+              new Promise((_resolve, reject) => {
+                expect(timers).toHaveLength(1);
+                expect(timers[0]!.delay).toBe(30_000);
+                signal?.addEventListener("abort", () =>
+                  reject(signal.reason as Error),
+                );
+                queueMicrotask(timers[0]!.callback);
+              }),
+          )
           .mockImplementationOnce(() => Promise.resolve(routed));
         const { context, stdout, stderr, getExitCode } = createMockContext();
         await create.call(context, waitFlags, deps);
 
         expect(getIngestTokenFn).toHaveBeenCalledTimes(2);
-        expect(stderr.join("")).toContain(expectedStderr);
+        expect(stderr.join("")).toContain("The operation timed out.");
         expect(JSON.parse(stdout.join(""))).toEqual(routedOutput);
         expect(getExitCode()).toBeUndefined();
-      },
-    );
+        expect(timers).toHaveLength(2);
+        expect(cleared).toEqual(timers.map((timer) => timer.handle));
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+        globalThis.clearTimeout = realClearTimeout;
+      }
+    });
 
     test("fails immediately on a TypeError with a non-network code", async () => {
       createUpgrading();
