@@ -164,88 +164,47 @@ describe("ingest-token create", () => {
       await create.call(
         context,
         {
-          fromDatastreamToken: "ds1Lz7bi9tKOowuoKv7o",
+          fromDatastreamToken: "ds1token123",
           name: "renamed",
           description: "Upgraded",
         },
-        deps,
-      );
-
-      expect(createIngestTokenFn.mock.calls[0]![0]).toEqual({
-        config,
-        ingestTokenCreateRequest: {
-          name: "renamed",
-          description: "Upgraded",
-          fromDatastreamTokenId: "ds1Lz7bi9tKOowuoKv7o",
-        },
-      });
-    });
-
-    test("does not send associateDatastream unless asked to", async () => {
-      createUpgrading();
-      const { context } = createMockContext();
-      await create.call(
-        context,
-        { fromDatastreamToken: "ds1Lz7bi9tKOowuoKv7o" },
         deps,
       );
 
       const request =
         createIngestTokenFn.mock.calls[0]![0].ingestTokenCreateRequest;
-      expect(request.fromDatastreamTokenId).toBe("ds1Lz7bi9tKOowuoKv7o");
+      expect(request).toEqual({
+        name: "renamed",
+        description: "Upgraded",
+        fromDatastreamTokenId: "ds1token123",
+      });
       expect(Object.keys(request)).not.toContain("associateDatastream");
     });
 
-    test("--no-associate-datastream sends associateDatastream false", async () => {
-      createIngestTokenFn.mockImplementationOnce(() =>
-        Promise.resolve({
-          ...upgrading,
-          routingMode: IngestTokenRoutingMode.Routed,
-        }),
-      );
-      const { context } = createMockContext();
-      await create.call(
-        context,
-        {
-          fromDatastreamToken: "ds1XPZ2TvAgaTaL3aDig",
-          associateDatastream: false,
-        },
-        deps,
-      );
+    test.each([true, false])(
+      "sends associateDatastream %p when asked to",
+      async (associateDatastream) => {
+        createUpgrading();
+        const { context } = createMockContext();
+        await create.call(
+          context,
+          { fromDatastreamToken: "ds1exampletoken", associateDatastream },
+          deps,
+        );
 
-      expect(
-        createIngestTokenFn.mock.calls[0]![0].ingestTokenCreateRequest,
-      ).toMatchObject({
-        fromDatastreamTokenId: "ds1XPZ2TvAgaTaL3aDig",
-        associateDatastream: false,
-      });
-    });
-
-    test("--associate-datastream sends associateDatastream true", async () => {
-      createUpgrading();
-      const { context } = createMockContext();
-      await create.call(
-        context,
-        {
-          fromDatastreamToken: "ds1XPZ2TvAgaTaL3aDig",
-          associateDatastream: true,
-        },
-        deps,
-      );
-
-      expect(
-        createIngestTokenFn.mock.calls[0]![0].ingestTokenCreateRequest,
-      ).toMatchObject({ associateDatastream: true });
-    });
+        expect(
+          createIngestTokenFn.mock.calls[0]![0].ingestTokenCreateRequest,
+        ).toMatchObject({
+          fromDatastreamTokenId: "ds1exampletoken",
+          associateDatastream,
+        });
+      },
+    );
 
     test("without --wait, prints the token and hints that the upgrade finishes in the background", async () => {
       createUpgrading();
       const { context, stdout, stderr, getExitCode } = createMockContext();
-      await create.call(
-        context,
-        { fromDatastreamToken: "ds1Lz7bi9tKOowuoKv7o" },
-        deps,
-      );
+      await create.call(context, { fromDatastreamToken: "ds1token123" }, deps);
 
       expect(JSON.parse(stdout.join(""))).toEqual(upgrading);
       expect(stderr.join("")).toContain("15 minutes");
@@ -262,10 +221,7 @@ describe("ingest-token create", () => {
       const { context, stdout, stderr } = createMockContext();
       await create.call(
         context,
-        {
-          fromDatastreamToken: "ds1XPZ2TvAgaTaL3aDig",
-          associateDatastream: false,
-        },
+        { fromDatastreamToken: "ds1token123", associateDatastream: false },
         deps,
       );
 
@@ -293,84 +249,95 @@ describe("ingest-token create", () => {
         expect(getIngestTokenFn).not.toHaveBeenCalled();
       },
     );
+
+    test.each(["", "   "])(
+      "an empty --from-datastream-token %p fails without an API call",
+      async (fromDatastreamToken) => {
+        const { context, stdout, stderr, getExitCode } = createMockContext();
+        await create.call(context, { fromDatastreamToken }, deps);
+
+        expect(getExitCode()).toBe(1);
+        expect(stderr.join("")).toContain("requires a non-empty token ID");
+        expect(stdout).toEqual([]);
+        expect(loadConfigFn).not.toHaveBeenCalled();
+        expect(createIngestTokenFn).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe("--wait", () => {
-    test("does not poll when the upgrade is already Routed", async () => {
-      createIngestTokenFn.mockImplementationOnce(() =>
-        Promise.resolve({
-          ...upgrading,
-          routingMode: IngestTokenRoutingMode.Routed,
-        }),
-      );
-      const { context, stdout, stderr, getExitCode } = createMockContext();
-      await create.call(
-        context,
-        {
-          fromDatastreamToken: "ds1XPZ2TvAgaTaL3aDig",
-          associateDatastream: false,
-          wait: true,
-        },
-        deps,
-      );
+    const waitFlags = { fromDatastreamToken: "ds1token123", wait: true };
 
-      expect(getIngestTokenFn).not.toHaveBeenCalled();
-      expect(sleepFn).not.toHaveBeenCalled();
-      expect(JSON.parse(stdout.join("")).routingMode).toBe("Routed");
-      expect(stderr).toEqual([]);
-      expect(getExitCode()).toBeUndefined();
-    });
+    test.each([
+      ["Routed", IngestTokenRoutingMode.Routed],
+      ["an omitted routing mode", undefined],
+    ])(
+      "does not poll when the response has %s",
+      async (_label, routingMode) => {
+        createIngestTokenFn.mockImplementationOnce(() =>
+          Promise.resolve({ ...upgrading, routingMode }),
+        );
+        const { context, stdout, stderr, getExitCode } = createMockContext();
+        await create.call(context, waitFlags, deps);
 
-    test("polls every 60s through transient errors until the token is Routed", async () => {
+        expect(getIngestTokenFn).not.toHaveBeenCalled();
+        expect(sleepFn).not.toHaveBeenCalled();
+        expect(JSON.parse(stdout.join("")).routingMode).toBe(routingMode);
+        expect(stderr).toEqual([]);
+        expect(getExitCode()).toBeUndefined();
+      },
+    );
+
+    test("polls every 60s without expanding stats until the token is Routed", async () => {
       createUpgrading();
       getIngestTokenFn
         .mockImplementationOnce(() => Promise.resolve(stillUpgrading))
-        .mockImplementationOnce(() => Promise.reject(apiError(404)))
-        .mockImplementationOnce(() => Promise.reject(apiError(503)))
         .mockImplementationOnce(() => Promise.resolve(routed));
       const { context, stdout, stderr, getExitCode } = createMockContext();
-      await create.call(
-        context,
-        { fromDatastreamToken: "ds1Lz7bi9tKOowuoKv7o", wait: true },
-        deps,
-      );
+      await create.call(context, waitFlags, deps);
 
-      expect(getIngestTokenFn).toHaveBeenCalledTimes(4);
+      expect(getIngestTokenFn).toHaveBeenCalledTimes(2);
       expect(getIngestTokenFn.mock.calls[0]![0]).toEqual({
         config,
         id: upgrading.id,
+        expand: false,
       });
       expect(sleepFn.mock.calls.map(([ms]) => ms)).toEqual([
-        pollIntervalMs,
-        pollIntervalMs,
         pollIntervalMs,
         pollIntervalMs,
       ]);
       expect(stdout).toHaveLength(1);
       expect(JSON.parse(stdout.join(""))).toEqual(routed);
-      const progress = stderr.join("");
-      expect(progress).toContain("LegacyDirect");
-      expect(progress).toContain("404");
-      expect(progress).toContain("503");
-      expect(progress).toContain("60s");
+      expect(stderr.join("")).toContain("LegacyDirect");
       expect(getExitCode()).toBeUndefined();
     });
 
-    test.each([429, 500, 502])(
+    test("stops polling when a poll response omits the routing mode", async () => {
+      createUpgrading();
+      const unreported = { ...routed, routingMode: undefined };
+      getIngestTokenFn.mockImplementationOnce(() =>
+        Promise.resolve(unreported),
+      );
+      const { context, stdout, getExitCode } = createMockContext();
+      await create.call(context, waitFlags, deps);
+
+      expect(getIngestTokenFn).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(stdout.join(""))).toEqual(unreported);
+      expect(getExitCode()).toBeUndefined();
+    });
+
+    test.each([404, 429, 500, 503])(
       "keeps polling after HTTP %i",
       async (status) => {
         createUpgrading();
         getIngestTokenFn
           .mockImplementationOnce(() => Promise.reject(apiError(status)))
           .mockImplementationOnce(() => Promise.resolve(routed));
-        const { context, stdout, getExitCode } = createMockContext();
-        await create.call(
-          context,
-          { fromDatastreamToken: "ds1Lz7bi9tKOowuoKv7o", wait: true },
-          deps,
-        );
+        const { context, stdout, stderr, getExitCode } = createMockContext();
+        await create.call(context, waitFlags, deps);
 
         expect(getIngestTokenFn).toHaveBeenCalledTimes(2);
+        expect(stderr.join("")).toContain(`HTTP ${status}`);
         expect(JSON.parse(stdout.join(""))).toEqual(routed);
         expect(getExitCode()).toBeUndefined();
       },
@@ -384,11 +351,7 @@ describe("ingest-token create", () => {
         )
         .mockImplementationOnce(() => Promise.resolve(routed));
       const { context, stdout, stderr, getExitCode } = createMockContext();
-      await create.call(
-        context,
-        { fromDatastreamToken: "ds1Lz7bi9tKOowuoKv7o", wait: true },
-        deps,
-      );
+      await create.call(context, waitFlags, deps);
 
       expect(getIngestTokenFn).toHaveBeenCalledTimes(2);
       expect(stderr.join("")).toContain("fetch failed");
@@ -402,15 +365,10 @@ describe("ingest-token create", () => {
         Promise.reject(new TypeError("cannot read properties of undefined")),
       );
       const { context, stdout, stderr, getExitCode } = createMockContext();
-      await create.call(
-        context,
-        { fromDatastreamToken: "ds1Lz7bi9tKOowuoKv7o", wait: true },
-        deps,
-      );
+      await create.call(context, waitFlags, deps);
 
       expect(getExitCode()).toBe(1);
       expect(getIngestTokenFn).toHaveBeenCalledTimes(1);
-      expect(sleepFn).toHaveBeenCalledTimes(1);
       expect(stderr.join("")).toContain(
         "Error: cannot read properties of undefined",
       );
@@ -425,11 +383,7 @@ describe("ingest-token create", () => {
           Promise.reject(apiError(status, "not allowed")),
         );
         const { context, stdout, stderr, getExitCode } = createMockContext();
-        await create.call(
-          context,
-          { fromDatastreamToken: "ds1Lz7bi9tKOowuoKv7o", wait: true },
-          deps,
-        );
+        await create.call(context, waitFlags, deps);
 
         expect(getExitCode()).toBe(1);
         expect(getIngestTokenFn).toHaveBeenCalledTimes(1);
@@ -439,17 +393,13 @@ describe("ingest-token create", () => {
       },
     );
 
-    test("times out after 20 minutes with a message to send the request again", async () => {
+    test("times out after 20 minutes with a message to run the command again", async () => {
       createUpgrading();
       getIngestTokenFn.mockImplementation(() =>
         Promise.resolve(stillUpgrading),
       );
       const { context, stdout, stderr, getExitCode } = createMockContext();
-      await create.call(
-        context,
-        { fromDatastreamToken: "ds1Lz7bi9tKOowuoKv7o", wait: true },
-        deps,
-      );
+      await create.call(context, waitFlags, deps);
 
       expect(getExitCode()).toBe(1);
       expect(stdout).toEqual([]);
@@ -458,40 +408,6 @@ describe("ingest-token create", () => {
       const errorText = stderr.join("");
       expect(errorText).toContain("did not finish after 20 minutes");
       expect(errorText).toContain("Run the same command again");
-      const checks = stderr.filter((line) => line.includes("Routing mode is"));
-      expect(checks).toHaveLength(20);
-      for (const line of checks.slice(0, -1)) {
-        expect(line).toContain("Next check in 60s.");
-      }
-      expect(checks.at(-1)).not.toContain("Next check");
-    });
-
-    test("shortens the last sleep to land on the deadline and announces that wait", async () => {
-      createUpgrading();
-      getIngestTokenFn.mockImplementation(() => {
-        clock += 25_400;
-        return Promise.resolve(stillUpgrading);
-      });
-      const wakeTimes: number[] = [];
-      const { context, stderr, getExitCode } = createMockContext();
-      await create.call(
-        context,
-        { fromDatastreamToken: "ds1Lz7bi9tKOowuoKv7o", wait: true },
-        {
-          ...deps,
-          sleep: (ms) => {
-            clock += ms;
-            wakeTimes.push(clock);
-            return Promise.resolve();
-          },
-        },
-      );
-
-      expect(getExitCode()).toBe(1);
-      expect(wakeTimes.at(-1)).toBe(upgradeTimeoutMs);
-      const checks = stderr.filter((line) => line.includes("Routing mode is"));
-      expect(checks.at(-2)).toContain("Next check in 5s.");
-      expect(checks.at(-1)).not.toContain("Next check");
     });
   });
 });

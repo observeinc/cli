@@ -53,6 +53,12 @@ const deps: ViewIngestTokenDeps = {
   getIngestToken: getIngestTokenFn,
 };
 
+function mockRoutingMode(routingMode: IngestTokenRoutingMode) {
+  getIngestTokenFn.mockImplementationOnce(() =>
+    Promise.resolve({ ...token, routingMode }),
+  );
+}
+
 suppressAnsiColor();
 
 describe("ingest-token view", () => {
@@ -79,12 +85,7 @@ describe("ingest-token view", () => {
   });
 
   test("shows a LegacyDirect routing mode as an upgrade in progress", async () => {
-    getIngestTokenFn.mockImplementationOnce(() =>
-      Promise.resolve({
-        ...token,
-        routingMode: IngestTokenRoutingMode.LegacyDirect,
-      }),
-    );
+    mockRoutingMode(IngestTokenRoutingMode.LegacyDirect);
     const { context, stdout } = createMockContext();
     await view.call(context, {}, "ds1token123", deps);
 
@@ -94,12 +95,7 @@ describe("ingest-token view", () => {
   });
 
   test("shows a Routed routing mode as is", async () => {
-    getIngestTokenFn.mockImplementationOnce(() =>
-      Promise.resolve({
-        ...token,
-        routingMode: IngestTokenRoutingMode.Routed,
-      }),
-    );
+    mockRoutingMode(IngestTokenRoutingMode.Routed);
     const { context, stdout } = createMockContext();
     await view.call(context, {}, "ds1token123", deps);
 
@@ -115,12 +111,7 @@ describe("ingest-token view", () => {
   });
 
   test("--json includes the routing mode unchanged", async () => {
-    getIngestTokenFn.mockImplementationOnce(() =>
-      Promise.resolve({
-        ...token,
-        routingMode: IngestTokenRoutingMode.LegacyDirect,
-      }),
-    );
+    mockRoutingMode(IngestTokenRoutingMode.LegacyDirect);
     const { context, stdout } = createMockContext();
     await view.call(context, { json: true }, "ds1token123", deps);
 

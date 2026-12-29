@@ -54,36 +54,33 @@ async function waitForRouted({
   progress: (message: string) => void;
 }) {
   const deadline = now() + UPGRADE_TIMEOUT_MS;
-  const nextWaitMs = () => Math.min(POLL_INTERVAL_MS, deadline - now());
-  const nextCheckNote = () => {
-    const waitMs = nextWaitMs();
-    return waitMs > 0 ? ` Next check in ${Math.ceil(waitMs / 1000)}s.` : "";
-  };
   let current: IngestTokenCreateResponse | IngestTokenResource = created;
 
   progress(
     `Upgrade in progress. Checking every ${POLL_INTERVAL_MS / 1000}s for up to ${UPGRADE_TIMEOUT_MINUTES} minutes.`,
   );
 
-  while (current.routingMode !== IngestTokenRoutingMode.Routed) {
-    const waitMs = nextWaitMs();
-    if (waitMs <= 0) return undefined;
+  while (current.routingMode === IngestTokenRoutingMode.LegacyDirect) {
+    const remaining = deadline - now();
+    if (remaining <= 0) return undefined;
 
-    await sleep(waitMs);
+    await sleep(Math.min(POLL_INTERVAL_MS, remaining));
     try {
-      current = await getIngestTokenImpl({ config, id: created.id });
-      if (current.routingMode !== IngestTokenRoutingMode.Routed) {
-        progress(
-          `Routing mode is ${current.routingMode ?? "unknown"}.${nextCheckNote()}`,
-        );
+      current = await getIngestTokenImpl({
+        config,
+        id: created.id,
+        expand: false,
+      });
+      if (current.routingMode === IngestTokenRoutingMode.LegacyDirect) {
+        progress(`Routing mode is ${current.routingMode}.`);
       }
     } catch (error) {
       if (!isTransientPollError(error)) throw error;
       const reason =
         error instanceof FetchError
-          ? error.cause.message
+          ? error.cause.message || error.message
           : await formatApiError(error);
-      progress(`Check failed (${reason}).${nextCheckNote()}`);
+      progress(`Check failed (${reason}).`);
     }
   }
 
@@ -107,16 +104,27 @@ export async function create(
     process.stderr.write(`${message}\n`);
   };
 
-  const upgradeOnlyFlag =
-    flags.associateDatastream !== undefined
-      ? "--associate-datastream/--no-associate-datastream"
-      : flags.wait
-        ? "--wait"
-        : undefined;
-  if (upgradeOnlyFlag && flags.fromDatastreamToken === undefined) {
-    writer.error(`${upgradeOnlyFlag} requires --from-datastream-token`);
+  if (
+    flags.fromDatastreamToken !== undefined &&
+    !flags.fromDatastreamToken.trim()
+  ) {
+    writer.error("--from-datastream-token requires a non-empty token ID");
     process.exitCode = 1;
     return;
+  }
+  if (flags.fromDatastreamToken === undefined) {
+    if (flags.associateDatastream !== undefined) {
+      writer.error(
+        "--associate-datastream/--no-associate-datastream requires --from-datastream-token",
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (flags.wait) {
+      writer.error("--wait requires --from-datastream-token");
+      process.exitCode = 1;
+      return;
+    }
   }
 
   try {
@@ -136,7 +144,10 @@ export async function create(
       },
     });
 
-    if (flags.wait && created.routingMode !== IngestTokenRoutingMode.Routed) {
+    if (
+      flags.wait &&
+      created.routingMode === IngestTokenRoutingMode.LegacyDirect
+    ) {
       const routed = await waitForRouted({
         config,
         created,
@@ -211,13 +222,13 @@ export const createCommand = defineCommand({
     brief: "Create an ingest token, or upgrade a datastream token",
     fullDescription:
       "Create a new ingest token. The secret is shown exactly once and cannot be retrieved again.\n\n" +
-      "With --from-datastream-token, the datastream token is upgraded in place: it keeps its ID and secret, and the response has no secret.\n" +
-      "By default the upgrade finishes in the background in about 15 minutes; add --wait to poll until the token's routing mode is Routed.\n" +
-      "Use --no-associate-datastream to send the token's data through your ingest routes instead of its datastream; the upgrade then finishes at once (needs ingest routing enabled).\n" +
-      "Running the same command again is safe and resends the upgrade request.\n\n" +
+      "With --from-datastream-token, the datastream token is upgraded in place: it keeps its ID and secret (the response has secret: null). " +
+      "The upgrade finishes in the background in about 15 minutes; add --wait to poll until it is done. " +
+      "Add --no-associate-datastream to route the token's data through your ingest routes instead of its datastream. " +
+      "Running the command again is safe.\n\n" +
       "Examples:\n" +
       '  observe ingest-token create --name "k8s-ingest"\n' +
-      "  observe ingest-token create --from-datastream-token ds1Lz7bi9tKOowuoKv7o --wait\n" +
-      "  observe ingest-token create --from-datastream-token ds1XPZ2TvAgaTaL3aDig --no-associate-datastream",
+      "  observe ingest-token create --from-datastream-token ds1token123 --wait\n" +
+      "  observe ingest-token create --from-datastream-token ds1exampletoken --no-associate-datastream",
   },
 });
