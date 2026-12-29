@@ -52,7 +52,11 @@ interface ResourceRef {
 interface Sweeper {
   /** Resource type, for logging. */
   type: string;
-  list: (config: Config) => Promise<ResourceRef[]>;
+  /** `reportError` records something that could not be listed, as a failure. */
+  list: (
+    config: Config,
+    reportError: (message: string) => void,
+  ) => Promise<ResourceRef[]>;
   remove: (config: Config, resource: ResourceRef) => Promise<void>;
 }
 
@@ -154,14 +158,17 @@ const SWEEPERS: readonly Sweeper[] = [
   },
   {
     type: "pipeline-spec",
-    list: (config) =>
-      paginate(async (offset) => {
+    list: async (config, reportError) => {
+      // The pipelines API repeats these on every page, outside the paging.
+      const unlisted = new Map<string, string>();
+      const specs = await paginate(async (offset) => {
         try {
-          const { specs } = await listPipelineSpecs({
+          const { specs, errors } = await listPipelineSpecs({
             config,
             limit: PAGE_SIZE,
             offset,
           });
+          for (const { id, message } of errors) unlisted.set(id, message);
           return specs.map((spec) => ({ id: spec.id, name: spec.name }));
         } catch (error) {
           if ((await errorType(error)) === "feature_not_enabled") {
@@ -169,7 +176,12 @@ const SWEEPERS: readonly Sweeper[] = [
           }
           throw error;
         }
-      }),
+      });
+      for (const [id, message] of unlisted) {
+        reportError(`could not list pipeline-spec [id=${id}]: ${message}`);
+      }
+      return specs;
+    },
     remove: (config, spec) => deletePipelineSpec(config, spec.id),
   },
   {
@@ -206,9 +218,11 @@ async function main(): Promise<void> {
   for (const sweeper of SWEEPERS) {
     let resources: ResourceRef[];
     try {
-      resources = (await sweeper.list(config)).filter((r) =>
-        options.pattern.test(r.name),
-      );
+      const listed = await sweeper.list(config, (message) => {
+        console.error(`[sweep] ${message}`);
+        failed += 1;
+      });
+      resources = listed.filter((r) => options.pattern.test(r.name));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[sweep] failed to list ${sweeper.type}s: ${message}`);

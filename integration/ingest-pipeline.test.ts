@@ -235,7 +235,7 @@ describe("ingest-pipeline CLI integration", () => {
           observe ingest-pipeline version view ${spec.id} ${first.id} --format json
         `;
         const viewed = parseJsonOutput(viewResult) as VersionJson;
-        expect(viewed.stages).toHaveLength(STAGES.length);
+        expect(viewed.stages).toMatchObject(STAGES);
 
         const viewedFile = join(fixture.tempHome, "viewed.json");
         writeFileSync(viewedFile, viewResult.stdout);
