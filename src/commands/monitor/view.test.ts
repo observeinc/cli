@@ -9,13 +9,7 @@ import {
 } from "bun:test";
 import { createMockContext, suppressAnsiColor } from "../../test-helpers";
 import type { Config } from "../../lib/config";
-import { MonitorHealth } from "../../rest/generated";
-import {
-  MonitorV2ActionType,
-  MonitorV2RuleKind,
-  type Monitor,
-  type MonitorV2ActionRule,
-} from "../../rest/monitor/types";
+import { MonitorRuleKind, type MonitorResource } from "../../rest/generated";
 
 const loadConfigFn = mock(
   (): Config => ({
@@ -25,18 +19,23 @@ const loadConfigFn = mock(
   }),
 );
 
-function monitorStub(id: string, overrides: Partial<Monitor> = {}): Monitor {
+function monitorStub(
+  id: string,
+  overrides: Record<string, unknown> = {},
+): MonitorResource {
   return {
     id,
     name: "Test Monitor",
-    ruleKind: MonitorV2RuleKind.Count,
-    definition: {},
+    ruleKind: MonitorRuleKind.Count,
+    disabled: false,
+    sharedActions: {},
+    inlineActions: {},
     ...overrides,
-  };
+  } as unknown as MonitorResource;
 }
 
 const getMonitorFn = mock(
-  (_params: { config: Config; id: number }): Promise<Monitor | null> =>
+  (_params: { config: Config; id: number }): Promise<MonitorResource | null> =>
     Promise.resolve(monitorStub("42")),
 );
 
@@ -111,55 +110,22 @@ describe("monitor view — API forwarding", () => {
 describe("monitor view — output", () => {
   beforeEach(() => getMonitorFn.mockClear());
 
-  test("JSON output matches Monitor shape", async () => {
+  test("JSON output matches MonitorResource shape", async () => {
     getMonitorFn.mockImplementationOnce(() =>
       Promise.resolve(
         monitorStub("42", {
           name: "My Monitor",
-          ruleKind: MonitorV2RuleKind.Threshold,
+          ruleKind: MonitorRuleKind.Threshold,
         }),
       ),
     );
     const { context, stdout } = createMockContext();
     await view.call(context, { json: true }, "42", deps);
-    const result = JSON.parse(stdout.join("")) as Monitor;
+    const result = JSON.parse(stdout.join("")) as MonitorResource;
     expect(result).toMatchObject({
       id: "42",
       name: "My Monitor",
-      ruleKind: MonitorV2RuleKind.Threshold,
-    });
-  });
-
-  test("JSON output includes actionRules, health, and effectiveScheduling when the API payload has them", async () => {
-    const actionRules: MonitorV2ActionRule[] = [
-      {
-        actionId: "41075519",
-        definition: {
-          inline: true,
-          type: MonitorV2ActionType.Slack,
-        },
-      },
-    ];
-    const effectiveScheduling = {
-      transform: { freshnessGoal: "60000000000" },
-    };
-    getMonitorFn.mockImplementationOnce(() =>
-      Promise.resolve(
-        monitorStub("41072994", {
-          name: "clone-config-parity",
-          actionRules,
-          health: MonitorHealth.Running,
-          effectiveScheduling,
-        }),
-      ),
-    );
-    const { context, stdout } = createMockContext();
-    await view.call(context, { json: true }, "41072994", deps);
-    const result = JSON.parse(stdout.join("")) as Record<string, unknown>;
-    expect(result).toMatchObject({
-      actionRules,
-      health: MonitorHealth.Running,
-      effectiveScheduling,
+      ruleKind: MonitorRuleKind.Threshold,
     });
   });
 });
@@ -188,5 +154,55 @@ describe("monitor view — error handling", () => {
     await view.call(context, { json: true }, "42", deps);
     expect(getExitCode()).toBe(1);
     expect(stderr.join("")).toContain("Error");
+  });
+});
+
+describe("monitor view — text output", () => {
+  beforeEach(() => getMonitorFn.mockClear());
+
+  const resource = {
+    id: "42",
+    name: "Native Monitor",
+    description: null,
+    disabled: true,
+    ruleKind: "Threshold",
+    health: "Running",
+    updatedAt: "2026-12-01T00:00:00Z",
+    lookbackSeconds: 300,
+    scheduling: { automatic: true },
+    inputQuery: { outputStage: "main", stages: [] },
+    valueColumn: "value",
+    aggregation: "Avg",
+    baseline: null,
+    rules: [{ level: "Error" }],
+    sharedActions: { "7": {} },
+    inlineActions: { pager: {} },
+  };
+
+  test("text output shows the native fields and the query", async () => {
+    getMonitorFn.mockImplementationOnce(() =>
+      Promise.resolve(resource as unknown as MonitorResource),
+    );
+    const { context, stdout, getExitCode } = createMockContext();
+    await view.call(context, {}, "42", deps);
+    const out = stdout.join("");
+    expect(getExitCode()).toBeUndefined();
+    expect(out).toContain("Native Monitor");
+    expect(out).toContain("DISABLED");
+    expect(out).toContain("pager");
+    expect(out).toContain("Query and rules:");
+    expect(out).toContain('"lookbackSeconds": 300');
+  });
+
+  test("a masked value prints as it came", async () => {
+    getMonitorFn.mockImplementationOnce(() =>
+      Promise.resolve({
+        ...resource,
+        inlineActions: { hook: { headers: [{ value: "***REDACTED***" }] } },
+      } as unknown as MonitorResource),
+    );
+    const { context, stdout } = createMockContext();
+    await view.call(context, { json: true }, "42", deps);
+    expect(stdout.join("")).toContain("***REDACTED***");
   });
 });

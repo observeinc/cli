@@ -3,17 +3,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { LocalContext } from "../../context";
 import { updateMonitor } from "../../rest/monitor/update-monitor";
-import { getMonitor } from "../../rest/monitor/get-monitor";
-import {
-  MonitorV2RuleKind,
-  type MonitorV2ActionRule,
-  type MonitorV2Definition,
-  type MonitorV2PatchRequest,
-} from "../../rest/monitor/types";
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
 import { muteStatusWriter } from "../../lib/writer";
-import { parseMonitorId, parseJsonFile } from "../../lib/parsers";
+import {
+  isPlainObject,
+  parseMonitorId,
+  parseJsonFile,
+} from "../../lib/parsers";
 
 interface UpdateMonitorFlags {
   file: string;
@@ -23,7 +20,6 @@ interface UpdateMonitorFlags {
 export interface UpdateMonitorDeps {
   loadConfig?: typeof loadConfig;
   updateMonitor?: typeof updateMonitor;
-  getMonitor?: typeof getMonitor;
   readFile?: (path: string) => string;
 }
 
@@ -36,7 +32,6 @@ export async function update(
   const {
     loadConfig: loadConfigImpl = loadConfig,
     updateMonitor: updateMonitorImpl = updateMonitor,
-    getMonitor: getMonitorImpl = getMonitor,
     readFile: readFileImpl = (p) => readFileSync(p, "utf-8"),
   } = deps;
   const { process, writer: _writer } = this;
@@ -56,39 +51,21 @@ export async function update(
   try {
     const config = loadConfigImpl();
 
+    const raw = readFileImpl(resolve(flags.file));
+    const parsed = parseJsonFile<unknown>(raw, "--file");
+    if (!isPlainObject(parsed)) {
+      writer.error("--file must contain a JSON object.");
+      process.exitCode = 1;
+      return;
+    }
+
     writer.info("Updating monitor...");
 
-    const raw = readFileImpl(resolve(flags.file));
-    const parsed = parseJsonFile<Record<string, unknown>>(raw, "--file");
-
-    const { name, description, ruleKind, definition, actionRules, disabled } =
-      parsed as {
-        name?: string;
-        description?: string;
-        ruleKind?: MonitorV2RuleKind;
-        definition?: MonitorV2Definition;
-        actionRules?: MonitorV2ActionRule[];
-        disabled?: boolean;
-      };
-
-    const patch = Object.fromEntries(
-      Object.entries({
-        name,
-        description,
-        ruleKind,
-        definition,
-        actionRules,
-        disabled,
-      }).filter(([, v]) => v !== undefined),
-    ) as MonitorV2PatchRequest;
-
-    await updateMonitorImpl({ config, id, ...patch });
+    // The patch goes whole: the server ignores read-only fields, and a masked
+    // value (***REDACTED***) keeps the stored value.
+    const result = await updateMonitorImpl({ config, id, patch: parsed });
 
     if (flags.json) {
-      const result = await getMonitorImpl({ config, id });
-      if (!result) {
-        throw new Error(`Monitor ${monitorId} not found after update`);
-      }
       writer.write(JSON.stringify(result, null, 2));
       return;
     }
@@ -136,8 +113,21 @@ export const updateCommand = defineCommand({
       "  # edit monitor.json",
       "  observe monitor update <id> --file monitor.json",
       "",
-      "Patchable fields: name, description, ruleKind, definition, actionRules, disabled.",
-      "Read-only fields (id, effectiveScheduling) are ignored.",
+      "The file is a JSON merge patch over the monitor as `monitor view --json`",
+      "prints it: omitted fields keep their value, objects merge, arrays",
+      "replace, and read-only fields are ignored. A --file that is not a JSON",
+      "object is refused.",
+      "",
+      "Deleting a key from the file does not remove it from the monitor. To",
+      "unbind a shared action or delete an inline action, set its entry in",
+      "sharedActions or inlineActions to null; null resets any other field.",
+      "",
+      "Masked values (***REDACTED***, from a viewed webhook header) can be sent",
+      "back as they are: the server keeps the stored value. Do not replace a",
+      "mask with anything unless you mean to change the secret.",
+      "",
+      "Example patch, renaming a monitor and changing its lookback:",
+      '  {"name":"Checkout error count (prod)","lookbackSeconds":600}',
     ].join("\n"),
   },
 });

@@ -4,6 +4,7 @@ import {
   type DashboardCreateRequest,
   type DashboardUpdateRequest,
 } from "../../rest/generated";
+import { isPlainObject } from "../../lib/parsers";
 
 /** Fields `create` and `update` accept from a --file payload. */
 const PATCHABLE_FIELDS = [
@@ -115,8 +116,4 @@ function assertDashboardFileObject(
   if (!isPlainObject(value)) {
     throw new Error("--file must contain a JSON object.");
   }
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value != null && typeof value === "object" && !Array.isArray(value);
 }

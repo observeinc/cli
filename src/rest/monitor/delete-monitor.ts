@@ -1,13 +1,26 @@
 import type { Config } from "../../lib/config";
 import { ObserveRestSDK } from "../client";
+import type { MonitorApi } from "../generated";
+import { MONITOR_API_VERSION, requireVersionedApi } from "./versioned";
+
+export interface DeleteMonitorSdk {
+  monitorApi: Pick<MonitorApi, "deleteMonitor">;
+}
 
 export async function deleteMonitor({
   config,
   id,
+  sdk,
 }: {
   config: Config;
   id: number;
+  sdk?: DeleteMonitorSdk;
 }): Promise<void> {
-  const sdk = new ObserveRestSDK(config);
-  await sdk.monitorApi.deleteMonitor({ id: String(id) });
+  const client = sdk ?? new ObserveRestSDK(config);
+  await requireVersionedApi(() =>
+    client.monitorApi.deleteMonitor({
+      id: String(id),
+      observeApiVersion: MONITOR_API_VERSION,
+    }),
+  );
 }

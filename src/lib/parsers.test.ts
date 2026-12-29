@@ -4,6 +4,8 @@ import {
   makeSortFieldParser,
   parseNonNegativeInt,
   parseMonitorId,
+  isPlainObject,
+  makeLimitParser,
 } from "./parsers";
 
 describe("makeSortFieldParser", () => {
@@ -82,5 +84,24 @@ describe("parseMonitorId", () => {
     expect(() => parseMonitorId(" 42")).toThrow();
     expect(() => parseMonitorId("42 ")).toThrow();
     expect(() => parseMonitorId(" 42 ")).toThrow();
+  });
+});
+
+describe("isPlainObject", () => {
+  test("accepts only a JSON object", () => {
+    expect(isPlainObject({ a: 1 })).toBe(true);
+    for (const value of [null, undefined, [], "a", 5, true]) {
+      expect(isPlainObject(value)).toBe(false);
+    }
+  });
+});
+
+describe("makeLimitParser", () => {
+  test("accepts an integer from 1 to the maximum", () => {
+    const parse = makeLimitParser(1000);
+    expect(parse("1000")).toBe(1000);
+    for (const value of ["0", "1001", "1.5", "abc"]) {
+      expect(() => parse(value)).toThrow("Limit must be between 1 and 1000");
+    }
   });
 });

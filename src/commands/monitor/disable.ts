@@ -1,7 +1,6 @@
 import { defineCommand } from "../../lib/stricli-wrappers";
 import type { LocalContext } from "../../context";
 import { updateMonitor } from "../../rest/monitor/update-monitor";
-import { getMonitor } from "../../rest/monitor/get-monitor";
 import { loadConfig } from "../../lib/config";
 import { formatApiError } from "../../lib/format-error";
 import { muteStatusWriter } from "../../lib/writer";
@@ -14,7 +13,6 @@ interface DisableMonitorFlags {
 export interface DisableMonitorDeps {
   loadConfig?: typeof loadConfig;
   updateMonitor?: typeof updateMonitor;
-  getMonitor?: typeof getMonitor;
 }
 
 export async function disable(
@@ -26,7 +24,6 @@ export async function disable(
   const {
     loadConfig: loadConfigImpl = loadConfig,
     updateMonitor: updateMonitorImpl = updateMonitor,
-    getMonitor: getMonitorImpl = getMonitor,
   } = deps;
   const { process, writer: _writer } = this;
   const writer = muteStatusWriter(_writer, { muted: flags.json === true });
@@ -47,13 +44,13 @@ export async function disable(
 
     writer.info("Disabling monitor...");
 
-    await updateMonitorImpl({ config, id, disabled: true });
+    const result = await updateMonitorImpl({
+      config,
+      id,
+      patch: { disabled: true },
+    });
 
     if (flags.json) {
-      const result = await getMonitorImpl({ config, id });
-      if (!result) {
-        throw new Error(`Monitor ${monitorId} not found after disabling`);
-      }
       writer.write(JSON.stringify(result, null, 2));
       return;
     }

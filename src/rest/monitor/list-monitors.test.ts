@@ -9,8 +9,9 @@ import {
 } from "bun:test";
 import { resolve } from "node:path";
 import type { Config } from "../../lib/config";
-import { MonitorRuleKind, type MonitorListItem } from "../generated";
+import type { MonitorListItem } from "../generated";
 import { ResponseError } from "../generated/runtime";
+import { VersionedNotEnabledError } from "./versioned";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
 const clientModulePath = resolve(repoRoot, "src/rest/client.ts");
@@ -68,7 +69,7 @@ beforeEach(() => {
   listMonitorsApiFn.mockClear();
 });
 
-describe("listMonitors — versioned path", () => {
+describe("listMonitors", () => {
   test("unwraps `monitors` from the versioned envelope", async () => {
     const monitor = {
       id: "1",
@@ -98,58 +99,43 @@ describe("listMonitors — versioned path", () => {
   });
 });
 
-describe("listMonitors — legacy fallback on 403", () => {
-  /** Reject the versioned request with 403; serve a bare legacy array on retry. */
-  function legacyOnRetry(legacy: unknown) {
-    return (params: Record<string, unknown>) =>
-      params.observeApiVersion == null
-        ? Promise.resolve(legacy)
-        : Promise.reject(responseError(403));
-  }
+describe("listMonitors — closed feature gate", () => {
+  test("says the versioned API is not enabled", async () => {
+    respond = () =>
+      Promise.reject(
+        new ResponseError(
+          new Response(
+            '{"type":"forbidden","message":"this feature is currently not accessible and will be enabled at a later date"}',
+            { status: 403 },
+          ),
+        ),
+      );
 
-  test("retries without the version header and preserves `name`", async () => {
-    respond = legacyOnRetry([
-      {
-        id: "1",
-        name: "Legacy Monitor",
-        description: null,
-        disabled: false,
-        ruleKind: "Count",
-      },
-    ]);
+    const err = await captureError(listMonitors({ config: CONFIG }));
 
-    const result = await listMonitors({ config: CONFIG, limit: 5 });
-
-    expect(calls).toHaveLength(2);
-    // The retry must drop observeApiVersion but keep the caller's params.
-    expect(calls[0]).toHaveProperty("observeApiVersion", "2026-08-04");
-    expect(calls[1]).not.toHaveProperty("observeApiVersion");
-    expect(calls[1]).toMatchObject({ limit: 5 });
-
-    expect(result).toHaveLength(1);
-    expect(result[0]!.id).toBe("1");
-    expect(result[0]!.name).toBe("Legacy Monitor");
-    expect(result[0]!.ruleKind).toBe(MonitorRuleKind.Count);
+    expect(err).toBeInstanceOf(VersionedNotEnabledError);
+    expect(calls).toHaveLength(1);
   });
 
-  test("maps a legacy monitor with no name to an empty name", async () => {
-    respond = legacyOnRetry([{ id: "7" }]);
+  test("a permission 403 is surfaced as it is", async () => {
+    respond = () =>
+      Promise.reject(
+        new ResponseError(
+          new Response('{"type":"forbidden","message":"cannot list"}', {
+            status: 403,
+          }),
+        ),
+      );
 
-    const result = await listMonitors({ config: CONFIG });
+    const err = await captureError(listMonitors({ config: CONFIG }));
 
-    expect(result[0]!.name).toBe("");
-  });
-
-  test("returns an empty array when the legacy retry yields none", async () => {
-    respond = legacyOnRetry([]);
-
-    expect(await listMonitors({ config: CONFIG })).toEqual([]);
-    expect(calls).toHaveLength(2);
+    expect(err).toBeInstanceOf(ResponseError);
+    expect(calls).toHaveLength(1);
   });
 });
 
 describe("listMonitors — error propagation", () => {
-  test("rethrows a non-403 ResponseError without retrying", async () => {
+  test("rethrows a non-403 ResponseError", async () => {
     respond = () => Promise.reject(responseError(500));
 
     const err = await captureError(listMonitors({ config: CONFIG }));
@@ -159,7 +145,7 @@ describe("listMonitors — error propagation", () => {
     expect(calls).toHaveLength(1);
   });
 
-  test("rethrows a 401 ResponseError without retrying", async () => {
+  test("rethrows a 401 ResponseError", async () => {
     respond = () => Promise.reject(responseError(401));
 
     const err = await captureError(listMonitors({ config: CONFIG }));
@@ -169,7 +155,7 @@ describe("listMonitors — error propagation", () => {
     expect(calls).toHaveLength(1);
   });
 
-  test("rethrows a non-API error without retrying", async () => {
+  test("rethrows a non-API error", async () => {
     respond = () => Promise.reject(new TypeError("network down"));
 
     const err = await captureError(listMonitors({ config: CONFIG }));

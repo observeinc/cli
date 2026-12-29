@@ -13,7 +13,11 @@ import {
   type ColumnDef,
 } from "../../lib/formatters/table";
 import { renderAsCSV } from "../../lib/formatters/csv";
-import { parseNonNegativeInt } from "../../lib/parsers";
+import {
+  makeFieldListParser,
+  makeLimitParser,
+  parseNonNegativeInt,
+} from "../../lib/parsers";
 
 type OutputFormat = "json" | "csv";
 type SortField = "id" | "name" | "kind" | "disabled";
@@ -31,16 +35,7 @@ interface ListMonitorsFlags {
 }
 
 const MAX_LIMIT = 1000;
-const MIN_LIMIT = 1;
 const DEFAULT_LIMIT = 100;
-
-function parseLimit(value: string): number {
-  const num = Number(value);
-  if (isNaN(num) || num < MIN_LIMIT || num > MAX_LIMIT) {
-    throw new Error(`Limit must be between ${MIN_LIMIT} and ${MAX_LIMIT}`);
-  }
-  return num;
-}
 
 const AVAILABLE_FIELDS = [
   "id",
@@ -204,18 +199,6 @@ function parseKind(value: string): MonitorRuleKind[] {
   });
 }
 
-function parseFields(value: string): FieldName[] {
-  const fields = value.split(",").map((f) => f.trim()) as FieldName[];
-  for (const field of fields) {
-    if (!AVAILABLE_FIELDS.includes(field)) {
-      throw new Error(
-        `Invalid field: "${field}". Available fields: ${AVAILABLE_FIELDS.join(", ")}`,
-      );
-    }
-  }
-  return fields;
-}
-
 export const listCommand = defineCommand({
   experimental: true,
   loader: async () => list,
@@ -262,14 +245,14 @@ export const listCommand = defineCommand({
       },
       fields: {
         kind: "parsed",
-        parse: parseFields,
+        parse: makeFieldListParser(AVAILABLE_FIELDS),
         brief: `Comma-separated list of fields: ${AVAILABLE_FIELDS.join(", ")}`,
         optional: true,
       },
       limit: {
         kind: "parsed",
-        parse: parseLimit,
-        brief: `Maximum monitors to return (${MIN_LIMIT}-${MAX_LIMIT}, default ${DEFAULT_LIMIT})`,
+        parse: makeLimitParser(MAX_LIMIT),
+        brief: `Maximum monitors to return (1-${MAX_LIMIT}, default ${DEFAULT_LIMIT})`,
         optional: true,
       },
       offset: {
@@ -281,6 +264,7 @@ export const listCommand = defineCommand({
     },
     aliases: {
       m: "match",
+      l: "limit",
       s: "sort",
     },
   },

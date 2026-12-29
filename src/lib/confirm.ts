@@ -2,7 +2,10 @@ import * as readline from "node:readline";
 import { createInterface } from "node:readline/promises";
 import type { LocalContext } from "../context";
 
-/** Ask a yes/no question on the terminal; no TTY means no. */
+/**
+ * Ask a yes/no question on the terminal; no TTY means no. The prompt goes to
+ * stderr, so stdout stays clean for piping.
+ */
 export async function confirm(
   this: LocalContext,
   question: string,
@@ -13,7 +16,7 @@ export async function confirm(
   }
   const rl = createInterface({
     input: process.stdin,
-    output: process.stdout,
+    output: process.stderr,
   });
   try {
     const answer = await rl.question(`${question} [y/N] `);
@@ -42,7 +45,7 @@ export function makeDeleteConfirm({
     new Promise((resolve) => {
       const rl = readline.createInterface({
         input: proc.stdin,
-        output: proc.stdout,
+        output: proc.stderr,
       });
       rl.question(
         `Are you sure you want to delete ${resourceKind} "${name}"? This action is irreversible. [y/N]: `,

@@ -39,9 +39,9 @@ export const FEATURE_NOT_ENABLED_MESSAGE =
 // for the customer; any other 403 type (e.g. failed_authorization) is a real
 // permission error and keeps the server message.
 //
-// The APM service-monitoring endpoints are the exception: they answer
-// `403 failed_authorization` with this message when the flag is off. Match the
-// message until the API sends `feature_not_enabled`, then delete this.
+// The APM service-monitoring and monitor endpoints are the exception: they
+// answer a non-`feature_not_enabled` 403 with this message when the flag is
+// off. Match the message until the API sends `feature_not_enabled`.
 const APM_PREVIEW_DISABLED_MESSAGE = "will be enabled at a later date";
 
 async function isFeatureNotEnabled(response: Response): Promise<boolean> {
@@ -49,6 +49,15 @@ async function isFeatureNotEnabled(response: Response): Promise<boolean> {
   return (
     type === "feature_not_enabled" ||
     (message?.includes(APM_PREVIEW_DISABLED_MESSAGE) ?? false)
+  );
+}
+
+/** True for a 403 that is a closed feature gate, not a permission denial. */
+export async function isFeatureGateError(error: unknown): Promise<boolean> {
+  return (
+    error instanceof ResponseError &&
+    error.response.status === 403 &&
+    (await isFeatureNotEnabled(error.response))
   );
 }
 
