@@ -203,6 +203,27 @@ describe("ingest-pipeline preview", () => {
     expect(exitCode).toBeUndefined();
   });
 
+  test("shows an error of one row next to the output of that row", async () => {
+    const [row] = response().rows;
+    previewFn.mockResolvedValue(
+      response({
+        rows: [
+          {
+            ...row!,
+            errors: [
+              { type: "row_rejected", field: "timestamp", message: "no time" },
+            ],
+          },
+        ],
+      }),
+    );
+    const { stdout } = await runPreview();
+    expect(stdout).toContain("1 with errors");
+    expect(stdout).toMatch(
+      /Row 1\n(.*\n)*? +body +hello\n(.*\n)*? +⚠ timestamp: no time \(row_rejected\)/,
+    );
+  });
+
   test("quotes control characters, cuts long values and shows null", async () => {
     previewFn.mockResolvedValue(
       response({
