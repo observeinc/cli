@@ -27,6 +27,14 @@ import { fetchReleaseChecksums, releaseAssetUrl } from "./github-release";
 
 const BINARY_NAME = "observe";
 
+export function isPermissionError(err: unknown): err is NodeJS.ErrnoException {
+  return (
+    err instanceof Error &&
+    ((err as NodeJS.ErrnoException).code === "EACCES" ||
+      (err as NodeJS.ErrnoException).code === "EPERM")
+  );
+}
+
 export function determineInstallDir({
   env,
   homeDir,
