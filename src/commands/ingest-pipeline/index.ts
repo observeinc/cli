@@ -1,9 +1,11 @@
 import { defineRoutes } from "../../lib/stricli-wrappers";
 import { specRoutes } from "./spec";
+import { versionRoutes } from "./version";
 
 export const ingestPipelineRoutes = defineRoutes({
   routes: {
     spec: specRoutes,
+    version: versionRoutes,
   },
   docs: {
     brief: "Manage ingest pipelines",

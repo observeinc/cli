@@ -12,6 +12,11 @@ import { deleteCommand } from "./spec/delete";
 import { listCommand } from "./spec/list";
 import { updateCommand } from "./spec/update";
 import { viewCommand } from "./spec/view";
+import { versionRoutes } from "./version";
+import { createCommand as createVersionCommand } from "./version/create";
+import { deleteCommand as deleteVersionCommand } from "./version/delete";
+import { listCommand as listVersionsCommand } from "./version/list";
+import { viewCommand as viewVersionCommand } from "./version/view";
 
 describe("ingest-pipeline experimental gate", () => {
   const previous = process.env[EXPERIMENTAL_ENV_VAR];
@@ -24,17 +29,34 @@ describe("ingest-pipeline experimental gate", () => {
   test("the groups are experimental", () => {
     expect(isExperimental(ingestPipelineRoutes)).toBe(true);
     expect(isExperimental(specRoutes)).toBe(true);
+    expect(isExperimental(versionRoutes)).toBe(true);
   });
 
   const { OtelLogs } = PipelineInputSchemaType;
   test.each([
-    ["list", listCommand, [{ limit: 100 }]],
-    ["view", viewCommand, [{}, "41100005"]],
-    ["create", createCommand, [{ name: "app/a", inputSchemaType: OtelLogs }]],
-    ["update", updateCommand, [{ name: "app/a" }, "41100005"]],
-    ["delete", deleteCommand, [{ yes: true }, "41100005"]],
+    ["spec list", listCommand, [{ limit: 100 }]],
+    ["spec view", viewCommand, [{}, "41100005"]],
+    [
+      "spec create",
+      createCommand,
+      [{ name: "app/a", inputSchemaType: OtelLogs }],
+    ],
+    ["spec update", updateCommand, [{ name: "app/a" }, "41100005"]],
+    ["spec delete", deleteCommand, [{ yes: true }, "41100005"]],
+    ["version list", listVersionsCommand, [{ limit: 100 }, "41100005"]],
+    ["version view", viewVersionCommand, [{}, "41100005", "41200007"]],
+    [
+      "version create",
+      createVersionCommand,
+      [{ version: "1.0.0", file: "stages.json" }, "41100005"],
+    ],
+    [
+      "version delete",
+      deleteVersionCommand,
+      [{ yes: true }, "41100005", "41200007"],
+    ],
   ] as const)(
-    "spec %s is experimental and refuses to run without the env var",
+    "%s is experimental and refuses to run without the env var",
     async (_name, command, args) => {
       expect(isExperimental(command)).toBe(true);
       Reflect.deleteProperty(process.env, EXPERIMENTAL_ENV_VAR);
@@ -48,17 +70,26 @@ describe("ingest-pipeline experimental gate", () => {
   );
 });
 
-describe("ingest-pipeline spec arguments", () => {
-  async function runCli(args: string[]) {
-    const { process: mockProcess, stderr, getExitCode } = createMockContext();
-    await run(
-      app,
-      ["ingest-pipeline", "spec", ...args],
-      buildContext(mockProcess as unknown as NodeJS.Process),
-    );
-    return { stderr: stderr.join(""), exitCode: getExitCode() };
-  }
+async function runCli(args: string[]) {
+  const {
+    process: mockProcess,
+    stdout,
+    stderr,
+    getExitCode,
+  } = createMockContext();
+  await run(
+    app,
+    ["ingest-pipeline", ...args],
+    buildContext(mockProcess as unknown as NodeJS.Process),
+  );
+  return {
+    stdout: stdout.join(""),
+    stderr: stderr.join(""),
+    exitCode: getExitCode(),
+  };
+}
 
+describe("ingest-pipeline spec arguments", () => {
   test.each([
     [["view", "../bindings"], "../bindings"],
     [["view", ""], 'Invalid ID: ""'],
@@ -75,9 +106,44 @@ describe("ingest-pipeline spec arguments", () => {
     [["list", "--format", "xml"], "json"],
     [["list", "-f", 'name == "a"'], "-f"],
   ])("rejects %j", async (args, message) => {
+    const { stderr, exitCode } = await runCli(["spec", ...args]);
+    expect(exitCode).not.toBe(0);
+    expect(stderr).toContain(message);
+    expect(stderr).not.toContain(EXPERIMENTAL_ENV_VAR);
+  });
+});
+
+describe("ingest-pipeline version arguments", () => {
+  const create = ["version", "create", "41100005"];
+  test.each([
+    [["version", "list"], "specId"],
+    [["version", "list", "../bindings"], "../bindings"],
+    [["version", "list", "5", "--limit", "1001"], "between 1 and 1000"],
+    [["version", "list", "5", "--sort", "name"], "Invalid sort field"],
+    [["version", "list", "5", "--fields", "stages"], "Invalid field"],
+    [["version", "list", "5", "-f", 'version == "1"'], "-f"],
+    [["version", "view", "41100005"], "versionId"],
+    [["version", "view", "41100005", "4x"], "4x"],
+    [["version", "delete", "41100005", "0", "--yes"], 'Invalid ID: "0"'],
+    [[...create, "--file", "stages.json"], "version"],
+    [[...create, "--version", "1.0.0"], "file"],
+  ])("rejects %j", async (args, message) => {
     const { stderr, exitCode } = await runCli(args);
     expect(exitCode).not.toBe(0);
     expect(stderr).toContain(message);
     expect(stderr).not.toContain(EXPERIMENTAL_ENV_VAR);
+  });
+
+  test("--version of `version create` is not the version flag of the CLI", async () => {
+    const { stdout, stderr } = await runCli([
+      ...create,
+      "--version",
+      "1.0.0",
+      "--file",
+      "stages.json",
+    ]);
+    // The command itself ran: it is the experimental gate that stopped it.
+    expect(stderr).toContain(EXPERIMENTAL_ENV_VAR);
+    expect(stdout).toBe("");
   });
 });

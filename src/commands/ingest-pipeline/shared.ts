@@ -108,6 +108,10 @@ const HINT_BY_ERROR_TYPE = new Map([
     "spec_in_use",
     "A binding still uses a version of this spec. Find it with `observe ingest-pipeline binding list`, delete it, then retry.",
   ],
+  [
+    "version_in_use",
+    "A binding still uses this version. Find it with `observe ingest-pipeline binding list`, delete it or move it to another version, then retry.",
+  ],
 ]);
 
 export async function failWithPipelineError({
