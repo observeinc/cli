@@ -7,7 +7,12 @@ import {
   DatasetStorage,
 } from "../../rest/generated";
 import { buildCreateBody, create } from "./create";
-import { apiError, loadConfigStub, sourceDatasetStub } from "./test-fixtures";
+import {
+  apiError,
+  loadConfigStub,
+  pipelineDatasetStub,
+  sourceDatasetStub,
+} from "./test-fixtures";
 
 suppressAnsiColor();
 
@@ -69,6 +74,96 @@ describe("source-dataset create", () => {
       buildCreateBody({ label: "a/b", storageIntegrationId: "77" }),
     ).toThrow(/requires --storage Iceberg/);
   });
+
+  test("--kind Pipeline sends an empty pipeline and no ingest", async () => {
+    createFn.mockImplementationOnce(() =>
+      Promise.resolve(pipelineDatasetStub()),
+    );
+    const { context, stdout } = createMockContext();
+    await create.call(
+      context,
+      { label: "Logs/checkout-parsed", kind: SourceDatasetKind.Pipeline },
+      deps,
+    );
+    expect(createFn.mock.calls[0]![0].body).toStrictEqual({
+      label: "Logs/checkout-parsed",
+      dataSource: { kind: SourceDatasetKind.Pipeline, pipeline: {} },
+    });
+    expect(stdout.join("")).toContain("41000002");
+  });
+
+  test("--kind Pipeline keeps the other optional fields", () => {
+    expect(
+      buildCreateBody({
+        label: "Logs/checkout-parsed",
+        description: "d",
+        icon: "i",
+        objectTag: [{ team: ["core"] }],
+        retentionDays: 14,
+        kind: SourceDatasetKind.Pipeline,
+      }),
+    ).toStrictEqual({
+      label: "Logs/checkout-parsed",
+      description: "d",
+      icon: "i",
+      objectTags: { team: ["core"] },
+      dataRetentionDays: 14,
+      dataSource: { kind: SourceDatasetKind.Pipeline, pipeline: {} },
+    });
+  });
+
+  test.each([
+    [{ schemaType: SourceDatasetSchemaType.OtelLogs }, "--schema-type"],
+    [{ storage: DatasetStorage.Native }, "--storage"],
+    [{ storage: DatasetStorage.Iceberg }, "--storage"],
+    [{ storageIntegrationId: "77" }, "--storage-integration-id"],
+    [
+      {
+        schemaType: SourceDatasetSchemaType.OtelLogs,
+        storage: DatasetStorage.Iceberg,
+        storageIntegrationId: "77",
+      },
+      "--schema-type, --storage, --storage-integration-id",
+    ],
+  ])("--kind Pipeline with %j is refused, naming %s", async (flags, named) => {
+    const { context, stderr, getExitCode } = createMockContext();
+    await create.call(
+      context,
+      { label: "Logs/a", kind: SourceDatasetKind.Pipeline, ...flags },
+      deps,
+    );
+    expect(getExitCode()).toBe(1);
+    expect(createFn).not.toHaveBeenCalled();
+    expect(stderr.join("").trim()).toEndWith(
+      `--kind Pipeline cannot be used with ${named}`,
+    );
+  });
+
+  test.each([{}, { kind: SourceDatasetKind.Ingest }])(
+    "an ingest dataset created with %j has the same body",
+    (kindFlag) => {
+      expect(buildCreateBody({ label: "Logs/a", ...kindFlag })).toStrictEqual({
+        label: "Logs/a",
+      });
+      expect(
+        buildCreateBody({
+          label: "Logs/a",
+          schemaType: SourceDatasetSchemaType.OtelLogs,
+          ...kindFlag,
+        }),
+      ).toStrictEqual({
+        label: "Logs/a",
+        dataSource: {
+          kind: SourceDatasetKind.Ingest,
+          ingest: {
+            storage: undefined,
+            schemaType: SourceDatasetSchemaType.OtelLogs,
+            iceberg: undefined,
+          },
+        },
+      });
+    },
+  );
 
   test("prints the created id", async () => {
     const { context, stdout } = createMockContext();
