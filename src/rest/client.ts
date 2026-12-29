@@ -9,6 +9,7 @@ import {
   DocumentationApi,
   ExportApi,
   ExternalSharesApi,
+  IngestPipelinesApi,
   IngestTokensApi,
   MetricsApi,
   MonitorActionApi,
@@ -40,6 +41,7 @@ export class ObserveRestSDK {
   public externalSharesApi: ExternalSharesApi;
   public ingestTokensApi: IngestTokensApi;
   public usersApi: UsersApi;
+  public ingestPipelinesApi: IngestPipelinesApi;
 
   constructor(_config: Config) {
     const config = createApiConfiguration(_config);
@@ -62,5 +64,6 @@ export class ObserveRestSDK {
     this.externalSharesApi = new ExternalSharesApi(config);
     this.ingestTokensApi = new IngestTokensApi(config);
     this.usersApi = new UsersApi(config);
+    this.ingestPipelinesApi = new IngestPipelinesApi(config);
   }
 }
