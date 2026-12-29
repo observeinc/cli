@@ -93,6 +93,7 @@ change touches inbound-share code.
 | `datasource create/update`                   | Requires data connection + datastream    |
 | `data-connection view`, `generate-stack-url` | Needs existing AWS connection            |
 | `datastream-token check-status`              | Polls for live ingest data               |
+| `ingest-pipeline binding *`                  | Leaves objects undeletable for an hour   |
 | `metric view`, `alert view`                  | No metrics/alerts on CI tenant inventory |
 
 ## Resource ownership
@@ -224,10 +225,10 @@ test(
 Per-test cleanup covers the happy path, but a crashed or killed run can still
 leak resources. The sweeper (`integration/sweep.ts`) deletes leftovers by
 matching the `cli-` name/label prefix, covering every resource type the tests
-create (ingest tokens, datastreams, datasets, skills). Tracked share tables are
-matched by their dataset's label and untracked before the dataset pass, since
-a tracked table's dataset cannot be deleted directly. Tables tracked in the
-last hour are skipped, so a running test keeps its table.
+create (ingest tokens, datastreams, datasets, pipeline specs, skills). Tracked
+share tables are matched by their dataset's label and untracked before the
+dataset pass, since a tracked table's dataset cannot be deleted directly. Tables
+tracked in the last hour are skipped, so a running test keeps its table.
 
 ```bash
 bun run test:integration:sweep              # delete everything matching ^cli-

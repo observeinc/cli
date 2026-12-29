@@ -6,6 +6,7 @@ import { deleteSourceDataset } from "../../rest/source-dataset/delete-source-dat
 import { ResponseError } from "../../rest/generated/runtime";
 import { loadConfig } from "../../lib/config";
 import { makeDeleteConfirm } from "../../lib/confirm";
+import { EXPERIMENTAL_ENV_VAR } from "../../lib/experimental";
 import { errorType, formatApiError } from "../../lib/format-error";
 import { muteStatusWriter } from "../../lib/writer";
 
@@ -120,6 +121,9 @@ export async function remove(
     } else if (type === "dataset_in_use") {
       writer.error(
         "An ingest pipeline binding still writes to this dataset. Delete the binding or point it at another dataset, wait for that to finish, then retry; --force does not skip this.",
+      );
+      writer.error(
+        `Find the binding with \`observe ingest-pipeline binding list --filter 'pipelineDataset.id == "${id}" || copyTo.rawDataset.id == "${id}"'\` (experimental, needs ${EXPERIMENTAL_ENV_VAR}=1).`,
       );
     }
     process.exitCode = 1;

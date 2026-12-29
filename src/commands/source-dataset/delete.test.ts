@@ -166,6 +166,10 @@ describe("source-dataset delete", () => {
     expect(hintAt).toBeGreaterThan(
       err.indexOf("1 pipeline binding writes here"),
     );
+    expect(err).toContain(
+      'observe ingest-pipeline binding list --filter \'pipelineDataset.id == "41000002" || copyTo.rawDataset.id == "41000002"\'',
+    );
+    expect(err).toContain("needs OBSERVE_CLI_EXPERIMENTAL=1");
     expect(err).toContain("--force does not skip this");
   });
 });
