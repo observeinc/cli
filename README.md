@@ -73,6 +73,12 @@ observe skill install --all
 | `observe datastream update`             | Update a datastream                                     |
 | `observe datastream-token check-status` | Poll a datastream token until ingest data arrives       |
 | `observe docs search`                   | Search Observe's documentation                          |
+| `observe ingest-filter list`            | List ingest filters                                     |
+| `observe ingest-filter view`            | View an ingest filter                                   |
+| `observe ingest-filter create`          | Create an ingest filter                                 |
+| `observe ingest-filter update`          | Update an ingest filter                                 |
+| `observe ingest-filter delete`          | Delete an ingest filter                                 |
+| `observe ingest-filter validate`        | Validate an ingest filter pipeline                      |
 | `observe cli install`                   | Configure shell integration (PATH, completions)         |
 | `observe cli uninstall`                 | Remove shell integration                                |
 | `observe cli upgrade`                   | Upgrade to the latest version                           |
