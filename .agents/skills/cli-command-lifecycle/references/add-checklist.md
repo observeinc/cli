@@ -44,17 +44,31 @@ Create `src/commands/<resource>/<command>.ts`.
 - List commands with filter flags: build CEL in `src/lib/cel.ts` and parse user
   input with helpers in `src/lib/parsers.ts` (pattern: `dataset list`).
 - Set `docs.brief` to an imperative one-liner.
-- Row/list commands: support `--format json|csv` and the `--json` shorthand.
 - Tabular output: `formatTable()` from `src/lib/formatters/table`.
-- Structured output: wrap the context writer with `muteStatusWriter()` from
-  `src/lib/writer`, with
-  `muted: format === "json" || format === "csv"`. Status `info`/`warn`/`success`
-  still go to stdout and would corrupt a JSON or CSV payload; the docstring in
-  `src/lib/writer.ts` documents this helper for `--format json|csv`. Pattern:
-  `src/commands/dataset/list.ts`.
-- CSV body: `renderAsCSV()` from `src/lib/formatters/csv` (same reference
-  command).
 - Errors: `formatApiError` and set `process.exitCode = 1`.
+
+### Output formats
+
+Every non-interactive command supports `--format json|csv` and the `--json`
+shorthand. That includes create, update, delete and status commands, which
+output their result object; a command that isn't a list still needs both
+formats.
+
+- Flags: there is no shared flag. Declare a `format` enum with
+  `values: ["json", "csv"]` and a `json` boolean, and resolve them with
+  `flags.json ? "json" : flags.format`. Pattern: `src/commands/alert/list.ts`.
+- JSON body: `JSON.stringify(result, null, 2)`.
+- CSV body: `renderAsCSV()` from `src/lib/formatters/csv`, given the same value
+  as JSON. An array renders as a header row plus data rows; an object renders
+  as `property,value` rows with dot-flattened keys. Nested output still gets
+  CSV: the flattened form loses structure, and that is accepted.
+- Status output: wrap the context writer with `muteStatusWriter()` from
+  `src/lib/writer`, with `muted: format === "json" || format === "csv"`. Status
+  `info`/`warn`/`success` go to stdout and would corrupt a JSON or CSV payload.
+- Exempt: interactive commands, and side-effect-only commands with nothing to
+  return (`auth login`/`configure`/`logout`, `cli install`/`upgrade`/`uninstall`,
+  `help`). If scripting one would be useful, give it a small status object and
+  both formats instead.
 
 ## Route registration
 
@@ -102,8 +116,9 @@ Cover at minimum:
 
 - Happy path
 - Empty-result user message
-- `--format json`. Optionally add a test for the `--json` shorthand; do not
-  treat `--json` as a substitute for `--format json` coverage.
+- `--format json` and `--format csv`. Optionally add a test for the `--json`
+  shorthand; do not treat `--json` as a substitute for `--format json`
+  coverage.
 - Each flag-validation error your command defines
 
 ## Local verification

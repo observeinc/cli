@@ -13,7 +13,7 @@ Command line interface for [Observe Inc](https://www.observeinc.com).
 - **Monitor Mutes** - Full CRUD for monitor mute rules (snoozes), targeting all monitors or a specific set.
 - **Datastream Management** - Create, list, view, and update datastreams.
 - **Documentation Search** - Semantic search across Observe's built-in documentation from your terminal.
-- **Multiple Output Formats** - All commands support `--format json` and `--format csv` for scripting and pipelines.
+- **Multiple Output Formats** - Most commands can output JSON for scripting and pipelines; most list and view commands, and `query`, also support `--format csv`.
 - **Responsive Tables** - Terminal-aware column widths with automatic text wrapping.
 
 ## Installation
