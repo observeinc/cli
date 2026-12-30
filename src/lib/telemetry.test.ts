@@ -407,6 +407,12 @@ describe("chat argv redaction", () => {
       "view",
       "<REDACTED>",
     ]);
+    expect(
+      redactArgv(["help", "--json", "help", "chat", "search", "checkout"]),
+    ).toEqual(["help", "--json", "help", "chat", "search", "<REDACTED>"]);
+    expect(
+      commandNameFromArgv(["help", "help", "chat", "search", "checkout"]),
+    ).toBe("chat.search");
     expect(redactArgv(["help", "dashboard", "list"])).toEqual([
       "help",
       "dashboard",

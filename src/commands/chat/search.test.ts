@@ -26,7 +26,7 @@ test("maps each search flag to the REST request and supports CSV", async () => {
         expect(request).toEqual({
           config,
           scope: "All",
-          q: "checkout latency",
+          query: "checkout latency",
           startTime,
           endTime,
           alertId: "alert-1",
@@ -49,7 +49,7 @@ test("always searches All without adding a default query or time window", async 
     loadConfig: () => config,
     listChats: async (request) => {
       expect(request.scope).toBe("All");
-      expect(request.q).toBeUndefined();
+      expect(request.query).toBeUndefined();
       expect(request.startTime).toBeUndefined();
       expect(request.endTime).toBeUndefined();
       return { chats: [], meta: { totalCount: 0 } };

@@ -19,7 +19,7 @@ interface SearchFlags extends OutputFlags, PaginationFlags {
 export async function search(
   this: LocalContext,
   flags: SearchFlags,
-  q?: string,
+  query?: string,
   deps: CollectionDeps = {},
 ) {
   const { startTime, endTime, alertId, monitorId, service, limit, offset } =
@@ -29,7 +29,7 @@ export async function search(
     flags,
     query: {
       scope: "All",
-      q,
+      query,
       startTime,
       endTime,
       alertId,

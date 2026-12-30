@@ -79,7 +79,8 @@ describe("tracedFetch chat URL redaction", () => {
   });
 
   test("list URL: query stripped, original URL sent", async () => {
-    const url = "https://x.observeinc.com/v1/chats?q=secret+term&service=pay";
+    const url =
+      "https://x.observeinc.com/v1/chats?query=secret+term&service=pay";
     await tracedFetch(url);
     const span = exporter.getFinishedSpans()[0]!;
     expect(span.name).toBe("GET /v1/chats");
@@ -104,12 +105,12 @@ describe("tracedFetch chat URL redaction", () => {
   });
 
   test("default span name for chat URL has no values", async () => {
-    await tracedFetch("https://x.observeinc.com/v1/chats/abc?q=s");
+    await tracedFetch("https://x.observeinc.com/v1/chats/abc?query=s");
     expect(exporter.getFinishedSpans()[0]!.name).toBe("GET /v1/chats/:id");
   });
 
   test("unparseable chat URL fails closed", async () => {
-    const url = "/v1/chats?q=secret";
+    const url = "/v1/chats?query=secret";
     await tracedFetch(url).catch(() => undefined);
     const span = exporter.getFinishedSpans()[0]!;
     expect(span.attributes["url.full"]).toBe("<REDACTED>");
@@ -117,18 +118,18 @@ describe("tracedFetch chat URL redaction", () => {
     expect(seen).toEqual([url]);
   });
 
-  test.each(["https://h/v1/chatsfoo?q=s", "https://h/v1/foo/chats/abc?q=s"])(
-    "lookalike URL %s is not treated as chat",
-    async (url) => {
-      await tracedFetch(url);
-      const span = exporter.getFinishedSpans()[0]!;
-      expect(span.attributes["url.full"]).toBe(url);
-      expect(span.name).toBe(defaultSpanName("GET", url));
-    },
-  );
+  test.each([
+    "https://h/v1/chatsfoo?query=s",
+    "https://h/v1/foo/chats/abc?query=s",
+  ])("lookalike URL %s is not treated as chat", async (url) => {
+    await tracedFetch(url);
+    const span = exporter.getFinishedSpans()[0]!;
+    expect(span.attributes["url.full"]).toBe(url);
+    expect(span.name).toBe(defaultSpanName("GET", url));
+  });
 
   test("chat URL under an apiUrl path prefix is redacted", async () => {
-    await tracedFetch("https://h/api/v1/chats?q=s");
+    await tracedFetch("https://h/api/v1/chats?query=s");
     await tracedFetch("https://h/api/v1/chats/abc?expand=true");
     const [list, view] = exporter.getFinishedSpans();
     expect(list!.attributes["url.full"]).toBe("https://h/api/v1/chats");

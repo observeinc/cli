@@ -5,7 +5,7 @@ import { requestChat } from "./request";
 
 export interface ListChatsQuery {
   scope?: "Own" | "All";
-  q?: string;
+  query?: string;
   startTime?: string;
   endTime?: string;
   alertId?: string;

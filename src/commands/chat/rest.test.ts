@@ -29,7 +29,7 @@ test("sends the collection query over GET using the configured URL and auth", as
 
   const query = {
     scope: "All",
-    q: "latency + spikes & errors",
+    query: "latency + spikes & errors",
     startTime: "2026-12-01T10:00:00+05:30",
     endTime: "2026-12-02T10:00:00+05:30",
     alertId: "alert-1",
