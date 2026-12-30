@@ -44,7 +44,7 @@ describe("ingest-filter create", () => {
         pipeline: "filter true",
         description: "d",
         dropRate: 0.25,
-        enabled: false,
+        enabled: true,
       },
       deps,
     );
@@ -57,10 +57,27 @@ describe("ingest-filter create", () => {
         pipeline: "filter true",
         description: "d",
         dropRate: 0.25,
-        enabled: false,
+        enabled: true,
       },
     });
     expect(JSON.parse(stdout.join(""))).toEqual(created);
+  });
+
+  test("defaults enabled to false when omitted", async () => {
+    const { context } = createMockContext();
+    await create.call(
+      context,
+      {
+        label: "Drop noisy",
+        dataset: "41000001",
+        pipeline: "filter true",
+      },
+      deps,
+    );
+
+    expect(
+      createIngestFilterFn.mock.calls[0]![0].ingestFiltersCreateRequest.enabled,
+    ).toBe(false);
   });
 
   test("exits with code 1 on API error", async () => {

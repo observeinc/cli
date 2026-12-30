@@ -41,7 +41,7 @@ export async function create(
         pipeline: flags.pipeline,
         description: flags.description,
         dropRate: flags.dropRate,
-        enabled: flags.enabled,
+        enabled: flags.enabled ?? false,
       },
     });
 
@@ -87,7 +87,7 @@ export const createCommand = defineCommand({
       enabled: {
         kind: "boolean",
         brief:
-          "Create the filter enabled (--enabled) or disabled (--no-enabled)",
+          "Start the filter enabled (--enabled) or disabled (--no-enabled); defaults to disabled when omitted",
         optional: true,
       },
     },
@@ -95,7 +95,7 @@ export const createCommand = defineCommand({
   docs: {
     brief: "Create an ingest filter",
     fullDescription:
-      "Create an ingest filter that drops events matching a pipeline.\n\n" +
+      "Create an ingest filter that drops events matching a pipeline. New filters are created disabled by default; pass --enabled to activate immediately.\n\n" +
       "Examples:\n" +
       '  observe ingest-filter create --label "Drop debug" --dataset 41000001 --pipeline \'filter level = "debug"\'',
   },
