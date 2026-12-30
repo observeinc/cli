@@ -39,6 +39,12 @@ function looksLikeId(segment: string): boolean {
  */
 const ID_PARENT_SEGMENTS = new Set(["correlation-tags"]);
 
+/** An error's code or class name. Its message and stack may quote the request URL. */
+function errorKind(err: unknown): string {
+  if (!(err instanceof Error)) return "Error";
+  return "code" in err && typeof err.code === "string" ? err.code : err.name;
+}
+
 /**
  * Low-cardinality span name for a request, e.g. "POST /v1/dataset/:id".
  *
@@ -69,11 +75,14 @@ export function defaultSpanName(method: string, url: string): string {
  *
  * When telemetry is disabled the global tracer and propagator are both no-ops,
  * so this behaves exactly like a bare `fetch` (no span, no injected headers).
+ *
+ * Set `privateRoute` (e.g. "/v1/chats/:id") when the URL carries user content. The
+ * span then records that route in place of the URL, and only the kind of an error.
  */
 export async function tracedFetch(
   input: string | URL | Request,
   init?: RequestInit,
-  { spanName }: { spanName?: string } = {},
+  { spanName, privateRoute }: { spanName?: string; privateRoute?: string } = {},
 ): Promise<Response> {
   const method = (init?.method ?? "GET").toUpperCase();
   const url =
@@ -86,12 +95,15 @@ export async function tracedFetch(
   const tracer = trace.getTracer(TRACER_NAME, CURRENT_CLI_VERSION);
 
   return tracer.startActiveSpan(
-    spanName ?? defaultSpanName(method, url),
+    spanName ??
+      (privateRoute
+        ? `${method} ${privateRoute}`
+        : defaultSpanName(method, url)),
     {
       kind: SpanKind.CLIENT,
       attributes: {
         [ATTR_HTTP_REQUEST_METHOD]: method,
-        [ATTR_URL_FULL]: url,
+        [ATTR_URL_FULL]: privateRoute ?? url,
         [ATTR_SERVER_ADDRESS]: serverAddress(url),
       },
     },
@@ -110,13 +122,16 @@ export async function tracedFetch(
         });
         return response;
       } catch (err) {
+        const recorded = privateRoute
+          ? { name: errorKind(err), message: errorKind(err) }
+          : err instanceof Error
+            ? err
+            : new Error(String(err));
         span.setStatus({
           code: SpanStatusCode.ERROR,
-          message: err instanceof Error ? err.message : String(err),
+          message: recorded.message,
         });
-        span.recordException(
-          err instanceof Error ? err : new Error(String(err)),
-        );
+        span.recordException(recorded);
         throw err;
       } finally {
         span.end();

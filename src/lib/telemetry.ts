@@ -48,6 +48,8 @@ const SENSITIVE_FLAGS_BY_COMMAND_GROUP = new Map<string, readonly string[]>([
  * inflate its cardinality — every route/command in this CLI is lowercase-kebab.
  */
 export function commandNameFromArgv(argv: string[]): string {
+  const chat = chatStart(argv);
+  if (chat >= 0) return capChatCommand(["chat", argv[chat + 1] ?? ""]);
   if (argv[0] === "instrumentation" && argv[1] === "audit")
     return `instrumentation.${argv[1]}`;
   const path: string[] = [];
@@ -58,7 +60,87 @@ export function commandNameFromArgv(argv: string[]): string {
   return path.length > 0 ? path.join(".") : "cli";
 }
 
+const CHAT_SUBCOMMANDS = new Set(["list", "search", "view"]);
+const CHAT_FLAGS = new Set([
+  "--start-time",
+  "--end-time",
+  "--alert-id",
+  "--monitor-id",
+  "--service",
+  "--limit",
+  "--offset",
+  "--max-messages",
+  "--format",
+  "--all",
+  "--json",
+  "--help",
+  "--help-all",
+]);
+
+/** Keep a known flag name, never its value. Any other token may be search text (`"--my text"`). */
+function redactChatFlag(token: string): string {
+  const [name = "", value] = token.split("=", 2);
+  // Flags are also accepted in camelCase.
+  const kebab = name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+  if (!CHAT_FLAGS.has(kebab)) return "<REDACTED>";
+  return value === undefined ? name : `${name}=<REDACTED>`;
+}
+
+/** Keep `chat` plus a known subcommand; never any further (user-supplied) token. */
+function capChatCommand(path: string[]): string {
+  const sub = path[1];
+  return sub !== undefined && CHAT_SUBCOMMANDS.has(sub)
+    ? `chat.${sub}`
+    : "chat";
+}
+
+/**
+ * Chat search terms, filter values and chat ids are user content and must not
+ * reach shared telemetry: keep command tokens and flag names, redact the rest.
+ */
+function redactChatArgv(argv: string[], start: number): string[] {
+  const result = argv
+    .slice(0, start + 1)
+    .map((token) =>
+      token === "chat" || token === "help" ? token : redactChatFlag(token),
+    );
+  let positionalOnly = false;
+  for (let i = start + 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === undefined) continue;
+    if (i === start + 1 && CHAT_SUBCOMMANDS.has(arg)) {
+      result.push(arg);
+    } else if (positionalOnly) {
+      result.push("<REDACTED>");
+    } else if (arg === "--") {
+      positionalOnly = true;
+      result.push(arg);
+    } else if (arg.startsWith("--")) {
+      result.push(redactChatFlag(arg));
+    } else {
+      result.push("<REDACTED>");
+    }
+  }
+  return result;
+}
+
+/**
+ * Index of the `chat` command, else -1. `help` re-runs its positionals, any number of
+ * times over (`help help chat ...`). A flag before the command may have a separate value
+ * (`--service pay chat ...`), so after one, any later `chat` counts.
+ */
+function chatStart(argv: string[]): number {
+  const first = argv.findIndex(
+    (token) => !token.startsWith("-") && token !== "help",
+  );
+  if (first < 0) return -1;
+  const afterFlag = argv.slice(0, first).some((token) => token !== "help");
+  return afterFlag || argv[first] === "chat" ? argv.indexOf("chat", first) : -1;
+}
+
 export function redactArgv(argv: string[]): string[] {
+  const chat = chatStart(argv);
+  if (chat >= 0) return redactChatArgv(argv, chat);
   if (argv[0] === "instrumentation" && argv[1] === "audit")
     return redactInstrumentationArgv(argv);
   const groupFlags = SENSITIVE_FLAGS_BY_COMMAND_GROUP.get(argv[0] ?? "");
@@ -309,7 +391,10 @@ async function shutdownTracing() {
  */
 export function setCommandSpanName(span: Span | undefined, command: string) {
   if (span && command) {
-    span.updateName(command);
-    span.setAttribute("cli.command", command);
+    const name = command.startsWith("chat.")
+      ? capChatCommand(command.split("."))
+      : command;
+    span.updateName(name);
+    span.setAttribute("cli.command", name);
   }
 }

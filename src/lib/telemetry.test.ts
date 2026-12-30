@@ -266,3 +266,214 @@ describe("redactArgv", () => {
     ).toEqual(["source-dataset", "create", "--label", "Logs/checkout"]);
   });
 });
+
+describe("chat argv redaction", () => {
+  const R = "<REDACTED>";
+
+  test("search redacts query and every filter flag, both forms", async () => {
+    const { redactArgv } = await import("./telemetry");
+    expect(
+      redactArgv([
+        "chat",
+        "search",
+        "payment timeout",
+        "--start-time",
+        "2026-01-01",
+        "--end-time=2026-01-02",
+        "--alert-id",
+        "a1",
+        "--monitor-id=m1",
+        "--service",
+        "checkout",
+        "--limit",
+        "5",
+        "--offset=10",
+        "--max-messages",
+        "3",
+        "--format",
+        "json",
+        "--all",
+        "--json",
+      ]),
+    ).toEqual([
+      "chat",
+      "search",
+      R,
+      "--start-time",
+      R,
+      `--end-time=${R}`,
+      "--alert-id",
+      R,
+      `--monitor-id=${R}`,
+      "--service",
+      R,
+      "--limit",
+      R,
+      `--offset=${R}`,
+      "--max-messages",
+      R,
+      "--format",
+      R,
+      "--all",
+      "--json",
+    ]);
+  });
+
+  test("view redacts the chat id; trailing value flag and -- handled", async () => {
+    const { redactArgv } = await import("./telemetry");
+    expect(redactArgv(["chat", "view", "chat-123"])).toEqual([
+      "chat",
+      "view",
+      R,
+    ]);
+    expect(redactArgv(["chat", "list", "--service"])).toEqual([
+      "chat",
+      "list",
+      "--service",
+    ]);
+    expect(redactArgv(["chat", "search", "--", "a", "--b"])).toEqual([
+      "chat",
+      "search",
+      "--",
+      R,
+      R,
+    ]);
+    expect(redactArgv(["chat", "view", "--unknown", "x", "id"])).toEqual([
+      "chat",
+      "view",
+      R,
+      R,
+      R,
+    ]);
+    expect(redactArgv(["chat", "list", "--startTime", "t"])).toEqual([
+      "chat",
+      "list",
+      "--startTime",
+      R,
+    ]);
+    expect(
+      redactArgv(["--my secret", "--service=pay", "--json", "chat", "list"]),
+    ).toEqual([R, `--service=${R}`, "--json", "chat", "list"]);
+    // A quoted search text can look like a flag.
+    expect(
+      redactArgv(["chat", "search", "--my secret text", "--a=secret"]),
+    ).toEqual(["chat", "search", R, R]);
+    expect(redactArgv(["chat", "search", "--startTime=t", "x"])).toEqual([
+      "chat",
+      "search",
+      `--startTime=${R}`,
+      R,
+    ]);
+  });
+
+  test.each([
+    [
+      ["--service", "pay", "chat", "search", "secret"],
+      ["--service", R, "chat", "search", R],
+    ],
+    [
+      ["-h", "x", "chat", "search", "secret"],
+      [R, R, "chat", "search", R],
+    ],
+    [
+      ["--service", "pay", "--limit", "5", "chat", "search", "secret"],
+      ["--service", R, "--limit", R, "chat", "search", R],
+    ],
+    [
+      ["help", "--service", "pay", "chat", "view", "secret"],
+      ["help", "--service", R, "chat", "view", R],
+    ],
+  ])("a flag with a separate value before chat: %j", async (argv, expected) => {
+    const { redactArgv, commandNameFromArgv } = await import("./telemetry");
+    expect(redactArgv(argv)).toEqual(expected);
+    expect(commandNameFromArgv(argv)).toBe(`chat.${expected.at(-2)}`);
+  });
+
+  test("a flag value that looks like a flag is redacted", async () => {
+    const { redactArgv } = await import("./telemetry");
+    expect(
+      redactArgv(["chat", "search", "--service", "--internal-name", "x"]),
+    ).toEqual(["chat", "search", "--service", R, R]);
+    expect(redactArgv(["--token=SECRET", "chat", "list"])).toEqual([
+      R,
+      "chat",
+      "list",
+    ]);
+  });
+
+  test.each([
+    [["dashboard", "list", "--limit", "5"], "dashboard.list"],
+    [["dashboard", "list", "--match", "chat"], "dashboard.list"],
+    [["help", "docs", "--query", "chat"], "help.docs"],
+  ])("non-chat argv is unchanged: %j", async (argv, name) => {
+    const { redactArgv, commandNameFromArgv } = await import("./telemetry");
+    expect(redactArgv(argv)).toEqual(argv);
+    expect(commandNameFromArgv(argv)).toBe(name);
+  });
+
+  test("chat command name never includes values", async () => {
+    const { commandNameFromArgv, setCommandSpanName } =
+      await import("./telemetry");
+    expect(commandNameFromArgv(["chat", "search", "timeout"])).toBe(
+      "chat.search",
+    );
+    expect(commandNameFromArgv(["chat", "bogus"])).toBe("chat");
+    expect(commandNameFromArgv(["chat"])).toBe("chat");
+    const names: string[] = [];
+    setCommandSpanName(
+      {
+        updateName: (n: string) => names.push(n),
+        setAttribute: () => undefined,
+      } as never,
+      "chat.search.timeout",
+    );
+    expect(names).toEqual(["chat.search"]);
+  });
+
+  test("chat is detected as the first non-flag token", async () => {
+    const { redactArgv, commandNameFromArgv } = await import("./telemetry");
+    expect(redactArgv(["--help", "chat", "search", "secret"])).toEqual([
+      "--help",
+      "chat",
+      "search",
+      "<REDACTED>",
+    ]);
+    expect(commandNameFromArgv(["--help", "chat", "search", "secret"])).toBe(
+      "chat.search",
+    );
+  });
+
+  test("chat is detected after the help command", async () => {
+    const { redactArgv, commandNameFromArgv } = await import("./telemetry");
+    expect(redactArgv(["help", "chat", "search", "checkout latency"])).toEqual([
+      "help",
+      "chat",
+      "search",
+      "<REDACTED>",
+    ]);
+    expect(commandNameFromArgv(["help", "chat", "search", "checkout"])).toBe(
+      "chat.search",
+    );
+    expect(redactArgv(["--json", "help", "chat", "view", "abc-123"])).toEqual([
+      "--json",
+      "help",
+      "chat",
+      "view",
+      "<REDACTED>",
+    ]);
+    expect(
+      redactArgv(["help", "--json", "help", "chat", "search", "checkout"]),
+    ).toEqual(["help", "--json", "help", "chat", "search", "<REDACTED>"]);
+    expect(
+      commandNameFromArgv(["help", "help", "chat", "search", "checkout"]),
+    ).toBe("chat.search");
+    expect(redactArgv(["help", "dashboard", "list"])).toEqual([
+      "help",
+      "dashboard",
+      "list",
+    ]);
+    expect(commandNameFromArgv(["help", "dashboard", "list"])).toBe(
+      "help.dashboard.list",
+    );
+  });
+});
