@@ -25,13 +25,15 @@ export const paginationFlags = {
   limit: {
     kind: "parsed",
     parse: parsePagination,
-    brief: "Maximum number of chats to return",
+    brief:
+      "Maximum number of chats to return (a search returns 100 by default)",
     optional: true,
   },
   offset: {
     kind: "parsed",
     parse: parsePagination,
-    brief: "Number of results to skip",
+    brief:
+      "Number of results to skip (a search reaches the 1000 most recent matches)",
     optional: true,
   },
 } as const;
@@ -70,7 +72,10 @@ export async function showChats({
   try {
     const config = load();
     writer.info("Fetching chats...");
-    const { chats, meta } = await fetchChats({ config, ...query });
+    // The API rejects an offset without a limit when nothing else is set.
+    const limit =
+      query.limit ?? (query.offset === undefined ? undefined : "100");
+    const { chats, meta } = await fetchChats({ config, ...query, limit });
     const rows = chats.map(chatMetadata);
 
     if (format === "json") {
@@ -80,7 +85,10 @@ export async function showChats({
     } else if (rows.length === 0) {
       writer.warn("No chats found.");
     } else {
-      const total = meta.totalCount >= 0 ? ` (${meta.totalCount} total)` : "";
+      const total =
+        meta.totalCount >= 0
+          ? ` (${meta.totalCount} total)`
+          : " (more than 1000 total)";
       writer.write(`Found ${rows.length} chat(s)${total}:\n`);
       writer.write(formatTable(rows, columns));
     }

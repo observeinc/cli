@@ -21,24 +21,23 @@ export const chat = {
 
 export const expandedChat = {
   ...chat,
+  // The product writes text in parts and leaves indexedText empty.
   messages: [
     {
       index: 4,
       role: "assistant",
-      indexedText: "Latency increased",
-      parts: [{ type: "tool-result", output: "PRIVATE_TOOL_OUTPUT" }],
+      indexedText: "PRIVATE_INDEXED_TOOL_TEXT",
+      parts: [
+        { type: "text", text: "Latency increased" },
+        { type: "tool-result", output: "PRIVATE_TOOL_OUTPUT" },
+        { type: "reasoning", text: "PRIVATE_REASONING" },
+        { type: "text", text: "after the deploy" },
+      ],
       metadata: { trace: "PRIVATE_MESSAGE_METADATA" },
     },
-    {
-      index: 2,
-      parts: [{ type: "text", text: "PRIVATE_RAW_TEXT" }],
-    },
-    {
-      index: 3,
-      role: "user",
-      indexedText: "A later response entry",
-      parts: [{ type: "file", url: "PRIVATE_ATTACHMENT" }],
-    },
+    { index: 5, role: "assistant", parts: [{ type: "tool-result" }] },
+    { index: 2, parts: [{ type: "text", text: "No role here" }] },
+    { index: 3, role: "user", indexedText: "A later response entry" },
   ],
 };
 

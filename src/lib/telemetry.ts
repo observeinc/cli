@@ -72,6 +72,20 @@ const CHAT_VALUE_FLAGS = new Set([
   "--max-messages",
   "--format",
 ]);
+const CHAT_FLAGS = new Set([
+  ...CHAT_VALUE_FLAGS,
+  "--all",
+  "--json",
+  "--help",
+  "--help-all",
+]);
+
+/** Keep a known flag name. Any other token may be search text (`"--my text"`). */
+function redactChatFlag(token: string): string {
+  // Flags are also accepted in camelCase.
+  const kebab = token.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+  return CHAT_FLAGS.has(kebab) ? token : "<REDACTED>";
+}
 
 /** Keep `chat` plus a known subcommand; never any further (user-supplied) token. */
 function capChatCommand(path: string[]): string {
@@ -101,9 +115,10 @@ function redactChatArgv(argv: string[], start: number): string[] {
     } else if (arg.startsWith("--")) {
       const eqIdx = arg.indexOf("=");
       if (eqIdx !== -1) {
-        result.push(`${arg.slice(0, eqIdx)}=<REDACTED>`);
+        const flag = redactChatFlag(arg.slice(0, eqIdx));
+        result.push(flag === "<REDACTED>" ? flag : `${flag}=<REDACTED>`);
       } else {
-        result.push(arg);
+        result.push(redactChatFlag(arg));
         if (CHAT_VALUE_FLAGS.has(arg) && i + 1 < argv.length) {
           result.push("<REDACTED>");
           i++;

@@ -44,6 +44,22 @@ test("maps --all and explicit zero pagination and writes clean JSON", async () =
   expect(JSON.parse(stdout.join(""))).toEqual([chat]);
 });
 
+test("sends a limit with an offset, which the API needs, and reports an open-ended total", async () => {
+  const { context, stdout } = createMockContext();
+  await list.call(
+    context,
+    { offset: "10" },
+    {
+      loadConfig: () => config,
+      listChats: async (request) => {
+        expect(request).toMatchObject({ limit: "100", offset: "10" });
+        return { chats: [chat], meta: { totalCount: -1 } };
+      },
+    },
+  );
+  expect(stdout.join("")).toContain("(more than 1000 total)");
+});
+
 test("reports an empty result in the default format", async () => {
   const { context, stdout } = createMockContext();
   await list.call(

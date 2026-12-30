@@ -15,7 +15,14 @@ export interface ChatResource {
   summary?: string;
   activeStreamId: string | null;
   alert: { id: string } | null;
-  messages?: { role?: string; indexedText?: string }[];
+  messages?: ChatMessage[];
+}
+
+export interface ChatMessage {
+  role?: string;
+  /** Optional search text; most writers leave it empty and only send parts. */
+  indexedText?: string;
+  parts?: { type?: string; text?: unknown }[];
 }
 
 export async function getChat({ config, id }: { config: Config; id: string }) {

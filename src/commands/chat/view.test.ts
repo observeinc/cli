@@ -3,7 +3,7 @@ import { createMockContext } from "../../test-helpers";
 import { chat, config, expandedChat } from "./fixtures";
 import { view } from "./view";
 
-test("renders metadata before role and indexed text, in response order", async () => {
+test("renders metadata before role and message text, in response order", async () => {
   const { context, stdout } = createMockContext();
   await view.call(context, { maxMessages: 2 }, "chat-1", {
     loadConfig: () => config,
@@ -14,8 +14,8 @@ test("renders metadata before role and indexed text, in response order", async (
   });
   const output = stdout.join("");
   expect(output).toContain("Checkout latency");
-  expect(output).toContain("assistant: Latency increased");
-  expect(output).toContain("unknown: \n");
+  expect(output).toContain("assistant: Latency increased\nafter the deploy");
+  expect(output).toContain("unknown: No role here\n");
   expect(output.indexOf("Checkout latency")).toBeLessThan(
     output.indexOf("assistant: Latency increased"),
   );
@@ -26,7 +26,7 @@ test("renders metadata before role and indexed text, in response order", async (
   expect(output).not.toContain("PRIVATE_");
 });
 
-test("renders only role and indexedText in JSON and uses no cap by default", async () => {
+test("renders only role and text in JSON and uses no cap by default", async () => {
   const { context, stdout } = createMockContext();
   await view.call(context, { format: "json" }, "chat-1", {
     loadConfig: () => config,
@@ -35,9 +35,9 @@ test("renders only role and indexedText in JSON and uses no cap by default", asy
   expect(JSON.parse(stdout.join(""))).toEqual({
     ...chat,
     messages: [
-      { role: "assistant", indexedText: "Latency increased" },
-      { role: "unknown", indexedText: "" },
-      { role: "user", indexedText: "A later response entry" },
+      { role: "assistant", text: "Latency increased\nafter the deploy" },
+      { role: "unknown", text: "No role here" },
+      { role: "user", text: "A later response entry" },
     ],
   });
 });
@@ -75,7 +75,7 @@ test("renders metadata and reports when a chat has no messages", async () => {
     getChat: async () => chat,
   });
   expect(stdout.join("")).toContain("Checkout latency");
-  expect(stdout.join("")).toContain("No messages found.");
+  expect(stdout.join("")).toContain("No text messages found.");
 });
 
 test("display escapes isolated controls in transcript text and nested metadata", async () => {
@@ -109,7 +109,7 @@ test("JSON and CSV leave the transcript data unchanged", async () => {
   const json = createMockContext();
   await view.call(json.context, { format: "json" }, "chat-1", deps);
   expect(JSON.parse(json.stdout.join(""))).toMatchObject({
-    messages: [{ role: "user", indexedText }],
+    messages: [{ role: "user", text: indexedText }],
   });
   const csv = createMockContext();
   await view.call(csv.context, { format: "csv" }, "chat-1", deps);
