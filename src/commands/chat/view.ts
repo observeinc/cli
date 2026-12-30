@@ -20,14 +20,12 @@ import {
  * indexedText is not used beside them because it may repeat their content.
  */
 function messageText({ indexedText, parts = [] }: ChatMessage) {
-  if (indexedText?.trim() && parts.every(({ type }) => type === "text")) {
-    return indexedText;
-  }
-  return parts
-    .flatMap(({ type, text }) =>
-      type === "text" && typeof text === "string" ? [text] : [],
-    )
-    .join("\n");
+  const texts = parts.flatMap(({ type, text }) =>
+    type === "text" && typeof text === "string" ? [text] : [],
+  );
+  return indexedText?.trim() && texts.length === parts.length
+    ? indexedText
+    : texts.join("\n");
 }
 
 interface ViewFlags extends OutputFlags {

@@ -80,11 +80,13 @@ const CHAT_FLAGS = new Set([
   "--help-all",
 ]);
 
-/** Keep a known flag name. Any other token may be search text (`"--my text"`). */
+/** Keep a known flag name, never its value. Any other token may be search text (`"--my text"`). */
 function redactChatFlag(token: string): string {
+  const [name = "", value] = token.split("=", 2);
   // Flags are also accepted in camelCase.
-  const kebab = token.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
-  return CHAT_FLAGS.has(kebab) ? token : "<REDACTED>";
+  const kebab = name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+  if (!CHAT_FLAGS.has(kebab)) return "<REDACTED>";
+  return value === undefined ? name : `${name}=<REDACTED>`;
 }
 
 /** Keep `chat` plus a known subcommand; never any further (user-supplied) token. */
@@ -100,7 +102,10 @@ function capChatCommand(path: string[]): string {
  * reach shared telemetry: keep command tokens and flag names, redact the rest.
  */
 function redactChatArgv(argv: string[], start: number): string[] {
-  const result: string[] = argv.slice(0, start + 1);
+  // Only flags and `help` come before `chat`.
+  const result = argv
+    .slice(0, start + 1)
+    .map((token) => (token.startsWith("-") ? redactChatFlag(token) : token));
   let positionalOnly = false;
   for (let i = start + 1; i < argv.length; i++) {
     const arg = argv[i];
@@ -113,16 +118,10 @@ function redactChatArgv(argv: string[], start: number): string[] {
       positionalOnly = true;
       result.push(arg);
     } else if (arg.startsWith("--")) {
-      const eqIdx = arg.indexOf("=");
-      if (eqIdx !== -1) {
-        const flag = redactChatFlag(arg.slice(0, eqIdx));
-        result.push(flag === "<REDACTED>" ? flag : `${flag}=<REDACTED>`);
-      } else {
-        result.push(redactChatFlag(arg));
-        if (CHAT_VALUE_FLAGS.has(arg) && i + 1 < argv.length) {
-          result.push("<REDACTED>");
-          i++;
-        }
+      result.push(redactChatFlag(arg));
+      if (CHAT_VALUE_FLAGS.has(arg) && i + 1 < argv.length) {
+        result.push("<REDACTED>");
+        i++;
       }
     } else {
       result.push("<REDACTED>");

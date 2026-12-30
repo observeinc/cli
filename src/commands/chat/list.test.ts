@@ -60,6 +60,23 @@ test("sends a limit with an offset, which the API needs, and reports an open-end
   expect(stdout.join("")).toContain("(more than 1000 total)");
 });
 
+test("keeps a zero offset without a limit unlimited", async () => {
+  const { context } = createMockContext();
+  const limits: (string | undefined)[] = [];
+  await list.call(
+    context,
+    { offset: "0" },
+    {
+      loadConfig: () => config,
+      listChats: async (request) => {
+        limits.push(request.limit);
+        return { chats: [], meta: { totalCount: 0 } };
+      },
+    },
+  );
+  expect(limits).toEqual([undefined]);
+});
+
 test("reports an empty result in the default format", async () => {
   const { context, stdout } = createMockContext();
   await list.call(

@@ -345,6 +345,15 @@ describe("chat argv redaction", () => {
       R,
       R,
     ]);
+    expect(redactArgv(["chat", "list", "--startTime", "t"])).toEqual([
+      "chat",
+      "list",
+      "--startTime",
+      R,
+    ]);
+    expect(
+      redactArgv(["--my secret", "--service=pay", "--json", "chat", "list"]),
+    ).toEqual([R, `--service=${R}`, "--json", "chat", "list"]);
     // A quoted search text can look like a flag.
     expect(
       redactArgv(["chat", "search", "--my secret text", "--a=secret"]),

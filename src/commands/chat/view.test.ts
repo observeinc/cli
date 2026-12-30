@@ -68,6 +68,31 @@ test("--json takes precedence over --format and --max-messages 0 keeps metadata 
   expect(JSON.parse(stdout.join(""))).toEqual({ ...chat, messages: [] });
 });
 
+test("prefers indexedText only beside parts that are all text", async () => {
+  const { context, stdout } = createMockContext();
+  await view.call(context, { format: "json" }, "chat-1", {
+    loadConfig: () => config,
+    getChat: async () => ({
+      ...chat,
+      messages: [
+        { indexedText: "indexed", parts: [{ type: "text", text: "raw" }] },
+        {
+          indexedText: "PRIVATE",
+          parts: [
+            { type: "text", text: "raw" },
+            { type: "text", text: 1 },
+          ],
+        },
+        { indexedText: "PRIVATE", parts: [{ type: "file" }] },
+      ],
+    }),
+  });
+  expect(JSON.parse(stdout.join(""))).toMatchObject({
+    messages: [{ text: "indexed" }, { text: "raw" }],
+  });
+  expect(stdout.join("")).not.toContain("PRIVATE");
+});
+
 test("renders metadata and reports when a chat has no messages", async () => {
   const { context, stdout } = createMockContext();
   await view.call(context, {}, "chat-1", {

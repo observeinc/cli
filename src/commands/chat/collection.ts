@@ -72,9 +72,9 @@ export async function showChats({
   try {
     const config = load();
     writer.info("Fetching chats...");
-    // The API rejects an offset without a limit when nothing else is set.
-    const limit =
-      query.limit ?? (query.offset === undefined ? undefined : "100");
+    // The API rejects a nonzero offset without a limit when nothing else is set.
+    const hasOffset = /[1-9]/.test(query.offset ?? "");
+    const limit = query.limit ?? (hasOffset ? "100" : undefined);
     const { chats, meta } = await fetchChats({ config, ...query, limit });
     const rows = chats.map(chatMetadata);
 
