@@ -156,6 +156,13 @@ describe("tracedFetch chat URL redaction", () => {
     expect(span.name).toBe(defaultSpanName("GET", url));
   });
 
+  test("chat URL built on an apiUrl with a query string is redacted", async () => {
+    await tracedFetch("https://h/?a=b/v1/chats?query=secret");
+    const span = exporter.getFinishedSpans()[0]!;
+    expect(span.name).toBe("GET /v1/chats");
+    expect(span.attributes["url.full"]).toBe("<REDACTED>");
+  });
+
   test("chat URL under an apiUrl path prefix is redacted", async () => {
     await tracedFetch("https://h/api/v1/chats?query=s");
     await tracedFetch("https://h/api/v1/chats/abc?expand=true");

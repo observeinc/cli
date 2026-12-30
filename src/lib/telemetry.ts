@@ -99,10 +99,11 @@ function capChatCommand(path: string[]): string {
  * reach shared telemetry: keep command tokens and flag names, redact the rest.
  */
 function redactChatArgv(argv: string[], start: number): string[] {
-  // Only flags and `help` come before `chat`.
   const result = argv
     .slice(0, start + 1)
-    .map((token) => (token.startsWith("-") ? redactChatFlag(token) : token));
+    .map((token) =>
+      token === "chat" || token === "help" ? token : redactChatFlag(token),
+    );
   let positionalOnly = false;
   for (let i = start + 1; i < argv.length; i++) {
     const arg = argv[i];
@@ -124,14 +125,17 @@ function redactChatArgv(argv: string[], start: number): string[] {
 }
 
 /**
- * Index of `chat` when it is the first token that is not a flag or `help`, else -1.
- * `help` re-runs its positionals, any number of times over (`help help chat ...`).
+ * Index of the `chat` command, else -1. `help` re-runs its positionals, any number of
+ * times over (`help help chat ...`). A flag before the command may have a separate value
+ * (`--service pay chat ...`), so after one, any later `chat` counts.
  */
 function chatStart(argv: string[]): number {
   const first = argv.findIndex(
     (token) => !token.startsWith("-") && token !== "help",
   );
-  return argv[first] === "chat" ? first : -1;
+  if (first < 0) return -1;
+  const afterFlag = argv.slice(0, first).some((token) => token !== "help");
+  return afterFlag || argv[first] === "chat" ? argv.indexOf("chat", first) : -1;
 }
 
 export function redactArgv(argv: string[]): string[] {

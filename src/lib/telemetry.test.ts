@@ -366,6 +366,25 @@ describe("chat argv redaction", () => {
     ]);
   });
 
+  test.each([
+    [
+      ["--service", "pay", "chat", "search", "secret"],
+      ["--service", R, "chat", "search", R],
+    ],
+    [
+      ["-h", "x", "chat", "search", "secret"],
+      [R, R, "chat", "search", R],
+    ],
+    [
+      ["help", "--service", "pay", "chat", "view", "secret"],
+      ["help", "--service", R, "chat", "view", R],
+    ],
+  ])("a flag with a separate value before chat: %j", async (argv, expected) => {
+    const { redactArgv, commandNameFromArgv } = await import("./telemetry");
+    expect(redactArgv(argv)).toEqual(expected);
+    expect(commandNameFromArgv(argv)).toBe(`chat.${expected.at(-2)}`);
+  });
+
   test("a flag value that looks like a flag is redacted", async () => {
     const { redactArgv } = await import("./telemetry");
     expect(

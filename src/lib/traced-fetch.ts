@@ -46,19 +46,13 @@ const CHAT_PATH_PATTERN = /(^|\/)v1\/chats(?:[/?#]|$)/;
  * Chat ids and search terms are user content: for `/v1/chats[/...]` URLs return
  * the sanitized URL (no query string, id segment templated as `{id}`) and the
  * matching span route. Returns null for other URLs, and a fully redacted URL
- * when a chat-looking URL can't be parsed.
+ * when the path of a chat-looking URL can't be found.
  */
 function sanitizeChatUrl(url: string): { url: string; route: string } | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return CHAT_PATH_PATTERN.test(url)
-      ? { url: REDACTED, route: "/v1/chats" }
-      : null;
-  }
-  const match = /(^|\/)v1\/chats(\/|$)/.exec(parsed.pathname);
-  if (!match) return null;
+  if (!CHAT_PATH_PATTERN.test(url)) return null;
+  const parsed = URL.canParse(url) ? new URL(url) : undefined;
+  const match = /(^|\/)v1\/chats(\/|$)/.exec(parsed?.pathname ?? "");
+  if (!parsed || !match) return { url: REDACTED, route: "/v1/chats" };
   const base = parsed.pathname.slice(
     0,
     match.index + (match[1] ?? "").length + "v1/chats".length,
