@@ -77,19 +77,25 @@ export async function showChats({
     const limit = query.limit ?? (hasOffset ? "100" : undefined);
     const { chats, meta } = await fetchChats({ config, ...query, limit });
     const rows = chats.map(chatMetadata);
+    // A search has a negative total only when more than 1000 chats match.
+    const total =
+      meta.totalCount >= 0
+        ? `${meta.totalCount} total`
+        : "more than 1000 total";
 
     if (format === "json") {
       writer.write(JSON.stringify(rows, null, 2));
     } else if (format === "csv") {
       writer.write(renderAsCSV(rows));
     } else if (rows.length === 0) {
-      writer.warn("No chats found.");
+      const hint = hasOffset ? " Use a smaller --offset." : "";
+      writer.warn(
+        meta.totalCount === 0
+          ? "No chats found."
+          : `No chats on this page (${total}).${hint}`,
+      );
     } else {
-      const total =
-        meta.totalCount >= 0
-          ? ` (${meta.totalCount} total)`
-          : " (more than 1000 total)";
-      writer.write(`Found ${rows.length} chat(s)${total}:\n`);
+      writer.write(`Found ${rows.length} chat(s) (${total}):\n`);
       writer.write(formatTable(rows, columns));
     }
   } catch (error) {

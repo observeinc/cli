@@ -7,11 +7,11 @@ import { ResponseError } from "../generated/runtime";
 // transport without depending on their presence in the generated client.
 export async function requestChat<T>({
   config,
-  path,
+  id,
   query,
 }: {
   config: Config;
-  path: string;
+  id?: string;
   query: URLSearchParams;
 }) {
   const api = createApiConfiguration(config);
@@ -20,11 +20,14 @@ export async function requestChat<T>({
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
   const base = api.basePath.replace(/\/+$/, "");
+  const path = id === undefined ? "" : `/${encodeURIComponent(id)}`;
   const search = query.size ? `?${query}` : "";
-  const response = await tracedFetch(`${base}${path}${search}`, {
-    method: "GET",
-    headers,
-  });
+  // Chat ids, search text and filter values must not reach shared telemetry.
+  const response = await tracedFetch(
+    `${base}/v1/chats${path}${search}`,
+    { method: "GET", headers },
+    { privateRoute: id === undefined ? "/v1/chats" : "/v1/chats/:id" },
+  );
   if (!response.ok) throw new ResponseError(response);
   return response.json() as Promise<T>;
 }

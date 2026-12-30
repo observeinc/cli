@@ -30,7 +30,7 @@ export async function getChat({ config, id }: { config: Config; id: string }) {
   if (!id || id === "." || id === "..") throw new Error("Invalid chat ID");
   return requestChat<ChatResource>({
     config,
-    path: `/v1/chats/${encodeURIComponent(id)}`,
+    id,
     query: new URLSearchParams({ expand: "true" }),
   });
 }

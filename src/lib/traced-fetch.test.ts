@@ -54,7 +54,7 @@ describe("defaultSpanName", () => {
   });
 });
 
-describe("tracedFetch chat URL redaction", () => {
+describe("tracedFetch private requests", () => {
   const exporter = new InMemorySpanExporter();
   const realFetch = globalThis.fetch;
   let seen: string[] = [];
@@ -78,106 +78,58 @@ describe("tracedFetch chat URL redaction", () => {
     trace.disable();
   });
 
-  test("list URL: query stripped, original URL sent", async () => {
-    const url =
-      "https://x.observeinc.com/v1/chats?query=secret+term&service=pay";
-    await tracedFetch(url);
-    const span = exporter.getFinishedSpans()[0]!;
-    expect(span.name).toBe("GET /v1/chats");
-    expect(span.attributes["url.full"]).toBe(
-      "https://x.observeinc.com/v1/chats",
-    );
-    expect(seen).toEqual([url]);
-  });
+  const privateRoute = "/v1/chats/:id";
 
-  test("view URL: id templated, string and Request input", async () => {
-    const url = "https://x.observeinc.com/v1/chats/chat-abc?expand=true";
-    await tracedFetch(url);
-    await tracedFetch(new Request(url));
-    expect(exporter.getFinishedSpans().length).toBe(2);
-    for (const span of exporter.getFinishedSpans()) {
-      expect(span.name).toBe("GET /v1/chats/:id");
-      expect(span.attributes["url.full"]).toBe(
-        "https://x.observeinc.com/v1/chats/{id}",
-      );
+  test("records the route in place of the URL, and sends the URL unchanged", async () => {
+    const url = "https://x.observeinc.com/v1/chats/secret?query=secret";
+    await tracedFetch(url, { method: "GET" }, { privateRoute });
+    await tracedFetch(new Request(url), undefined, { privateRoute });
+    expect(exporter.getFinishedSpans()).toHaveLength(2);
+    for (const { name, attributes } of exporter.getFinishedSpans()) {
+      expect(name).toBe("GET /v1/chats/:id");
+      expect(attributes["url.full"]).toBe("/v1/chats/:id");
+      expect(attributes["server.address"]).toBe("x.observeinc.com");
+      expect(JSON.stringify(attributes)).not.toContain("secret");
     }
     expect(seen).toEqual([url, url]);
   });
 
-  test("default span name for chat URL has no values", async () => {
-    await tracedFetch("https://x.observeinc.com/v1/chats/abc?query=s");
-    expect(exporter.getFinishedSpans()[0]!.name).toBe("GET /v1/chats/:id");
-  });
-
-  test("unparseable chat URL fails closed", async () => {
-    const url = "/v1/chats?query=secret";
-    await tracedFetch(url).catch(() => undefined);
-    const span = exporter.getFinishedSpans()[0]!;
-    expect(span.attributes["url.full"]).toBe("<REDACTED>");
-    expect(span.name).not.toContain("secret");
-    expect(seen).toEqual([url]);
-  });
-
   test.each([
-    "/v1/chats?query=secret",
-    "/v1/chats/secret",
-    "https://h/v1/chats/secret?expand=true",
-  ])("failed chat request %s records no error text", async (url) => {
-    const failure = Object.assign(new TypeError(`Failed to parse ${url}`), {
-      code: "ERR_INVALID_URL",
-    });
+    [
+      "a code",
+      Object.assign(new TypeError("bad secret"), { code: "ERR_INVALID_URL" }),
+      "ERR_INVALID_URL",
+    ],
+    ["no code", new TypeError("bad secret"), "TypeError"],
+  ])("a failure with %s records no error text", async (_, failure, kind) => {
     globalThis.fetch = (() =>
       Promise.reject(failure)) as unknown as typeof fetch;
-    const error = await tracedFetch(url).catch((err: unknown) => err);
+    const error = await tracedFetch(
+      "/v1/chats/secret?query=secret",
+      undefined,
+      {
+        privateRoute,
+      },
+    ).catch((err: unknown) => err);
     expect(error).toBe(failure);
     const { name, attributes, status, events } =
       exporter.getFinishedSpans()[0]!;
-    expect(status.message).toBe("ERR_INVALID_URL");
+    expect(status.message).toBe(kind);
     expect(events).toHaveLength(1);
     expect(JSON.stringify({ name, attributes, status, events })).not.toContain(
       "secret",
     );
   });
 
-  test("failed non-chat request keeps its error text", async () => {
-    globalThis.fetch = (() =>
-      Promise.reject(new Error("no route"))) as unknown as typeof fetch;
-    await tracedFetch("https://h/v1/dataset/1").catch(() => undefined);
-    expect(exporter.getFinishedSpans()[0]!.status.message).toBe("no route");
-  });
-
-  test.each([
-    "https://h/v1/chatsfoo?query=s",
-    "https://h/v1/foo/chats/abc?query=s",
-  ])("lookalike URL %s is not treated as chat", async (url) => {
-    await tracedFetch(url);
-    const span = exporter.getFinishedSpans()[0]!;
-    expect(span.attributes["url.full"]).toBe(url);
-    expect(span.name).toBe(defaultSpanName("GET", url));
-  });
-
-  test("chat URL built on an apiUrl with a query string is redacted", async () => {
-    await tracedFetch("https://h/?a=b/v1/chats?query=secret");
-    const span = exporter.getFinishedSpans()[0]!;
-    expect(span.name).toBe("GET /v1/chats");
-    expect(span.attributes["url.full"]).toBe("<REDACTED>");
-  });
-
-  test("chat URL under an apiUrl path prefix is redacted", async () => {
-    await tracedFetch("https://h/api/v1/chats?query=s");
-    await tracedFetch("https://h/api/v1/chats/abc?expand=true");
-    const [list, view] = exporter.getFinishedSpans();
-    expect(list!.attributes["url.full"]).toBe("https://h/api/v1/chats");
-    expect(list!.name).toBe("GET /v1/chats");
-    expect(view!.attributes["url.full"]).toBe("https://h/api/v1/chats/{id}");
-    expect(view!.name).toBe("GET /v1/chats/:id");
-  });
-
-  test("non-chat URL span unchanged", async () => {
+  test("other requests keep their URL and error text", async () => {
     const url = "https://x.observeinc.com/v1/dataset/41000001?a=b";
     await tracedFetch(url);
-    const span = exporter.getFinishedSpans()[0]!;
-    expect(span.attributes["url.full"]).toBe(url);
-    expect(span.name).toBe("GET /v1/dataset/:id");
+    globalThis.fetch = (() =>
+      Promise.reject(new Error("no route"))) as unknown as typeof fetch;
+    await tracedFetch(url).catch(() => undefined);
+    const [ok, failed] = exporter.getFinishedSpans();
+    expect(ok!.attributes["url.full"]).toBe(url);
+    expect(ok!.name).toBe("GET /v1/dataset/:id");
+    expect(failed!.status.message).toBe("no route");
   });
 });

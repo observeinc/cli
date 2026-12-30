@@ -30,7 +30,6 @@ export async function listChats({
   }
   return requestChat<ChatListResponse>({
     config,
-    path: "/v1/chats",
     query,
   });
 }

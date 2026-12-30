@@ -1,3 +1,9 @@
+import { trace } from "@opentelemetry/api";
+import {
+  BasicTracerProvider,
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-base";
 import { expect, test } from "bun:test";
 import {
   FEATURE_NOT_ENABLED_MESSAGE,
@@ -93,4 +99,45 @@ test("makes HTTP failures available to the standard API error formatter", async 
   }).catch((error: unknown) => error);
   expect(error).toBeInstanceOf(ResponseError);
   expect(await formatApiError(error)).toBe(FEATURE_NOT_ENABLED_MESSAGE);
+});
+
+test("chat requests record no id, search text or filter value", async () => {
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => Response.json({ chats: [], meta: { totalCount: 0 } }),
+  });
+  const exporter = new InMemorySpanExporter();
+  trace.setGlobalTracerProvider(
+    new BasicTracerProvider({
+      spanProcessors: [new SimpleSpanProcessor(exporter)],
+    }),
+  );
+  try {
+    // A malformed API URL must not change what is recorded.
+    for (const apiUrl of [
+      server.url.href,
+      `${server.url.href}?a=b`,
+      "nohost",
+    ]) {
+      const apiConfig = { ...config, apiUrl };
+      await listChats({
+        config: apiConfig,
+        query: "secret",
+        serviceName: "secret",
+      }).catch(() => undefined);
+      await getChat({ config: apiConfig, id: "secret" }).catch(() => undefined);
+    }
+    const spans = exporter.getFinishedSpans();
+    expect(spans.map(({ name }) => name)).toEqual(
+      [0, 1, 2].flatMap(() => ["GET /v1/chats", "GET /v1/chats/:id"]),
+    );
+    for (const { attributes, status, events } of spans) {
+      expect(JSON.stringify({ attributes, status, events })).not.toContain(
+        "secret",
+      );
+    }
+  } finally {
+    trace.disable();
+  }
 });

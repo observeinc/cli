@@ -144,3 +144,28 @@ test("displays controls in API error messages as text", async () => {
   expect(stderr.join("")).toContain("Invalid\\x09value");
   expect(getExitCode()).toBe(1);
 });
+
+test.each([
+  [
+    { offset: "500" },
+    12,
+    "No chats on this page (12 total). Use a smaller --offset.",
+  ],
+  [
+    { offset: "1000" },
+    -1,
+    "No chats on this page (more than 1000 total). Use a smaller --offset.",
+  ],
+  [{ limit: "0" }, 12, "No chats on this page (12 total)."],
+  [{ offset: "500" }, 0, "No chats found."],
+])(
+  "explains an empty page for %j with total %d",
+  async (flags, totalCount, message) => {
+    const { context, stdout } = createMockContext();
+    await list.call(context, flags, {
+      loadConfig: () => config,
+      listChats: async () => ({ chats: [], meta: { totalCount } }),
+    });
+    expect(stdout.join("").trim()).toEndWith(message);
+  },
+);

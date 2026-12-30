@@ -39,33 +39,6 @@ function looksLikeId(segment: string): boolean {
  */
 const ID_PARENT_SEGMENTS = new Set(["correlation-tags"]);
 
-const REDACTED = "<REDACTED>";
-const CHAT_PATH_PATTERN = /(^|\/)v1\/chats(?:[/?#]|$)/;
-
-/**
- * Chat ids and search terms are user content: for `/v1/chats[/...]` URLs return
- * the sanitized URL (no query string, id segment templated as `{id}`) and the
- * matching span route. Returns null for other URLs, and a fully redacted URL
- * when the path of a chat-looking URL can't be found.
- */
-function sanitizeChatUrl(url: string): { url: string; route: string } | null {
-  if (!CHAT_PATH_PATTERN.test(url)) return null;
-  const parsed = URL.canParse(url) ? new URL(url) : undefined;
-  const match = /(^|\/)v1\/chats(\/|$)/.exec(parsed?.pathname ?? "");
-  if (!parsed || !match) return { url: REDACTED, route: "/v1/chats" };
-  const base = parsed.pathname.slice(
-    0,
-    match.index + (match[1] ?? "").length + "v1/chats".length,
-  );
-  const rest = parsed.pathname.slice(base.length).split("/").filter(Boolean);
-  if (rest.length > 0) rest[0] = "{id}";
-  const templated = [base, ...rest].join("/");
-  return {
-    url: `${parsed.origin}${templated}`,
-    route: ["/v1/chats", ...rest].join("/").replace("{id}", ":id"),
-  };
-}
-
 /** An error's code or class name. Its message and stack may quote the request URL. */
 function errorKind(err: unknown): string {
   if (!(err instanceof Error)) return "Error";
@@ -102,11 +75,14 @@ export function defaultSpanName(method: string, url: string): string {
  *
  * When telemetry is disabled the global tracer and propagator are both no-ops,
  * so this behaves exactly like a bare `fetch` (no span, no injected headers).
+ *
+ * Set `privateRoute` (e.g. "/v1/chats/:id") when the URL carries user content. The
+ * span then records that route in place of the URL, and only the kind of an error.
  */
 export async function tracedFetch(
   input: string | URL | Request,
   init?: RequestInit,
-  { spanName }: { spanName?: string } = {},
+  { spanName, privateRoute }: { spanName?: string; privateRoute?: string } = {},
 ): Promise<Response> {
   const method = (init?.method ?? "GET").toUpperCase();
   const url =
@@ -116,18 +92,18 @@ export async function tracedFetch(
         ? input.toString()
         : input.url;
 
-  const chat = sanitizeChatUrl(url);
   const tracer = trace.getTracer(TRACER_NAME, CURRENT_CLI_VERSION);
 
   return tracer.startActiveSpan(
-    chat
-      ? `${method} ${chat.route}`
-      : (spanName ?? defaultSpanName(method, url)),
+    spanName ??
+      (privateRoute
+        ? `${method} ${privateRoute}`
+        : defaultSpanName(method, url)),
     {
       kind: SpanKind.CLIENT,
       attributes: {
         [ATTR_HTTP_REQUEST_METHOD]: method,
-        [ATTR_URL_FULL]: chat ? chat.url : url,
+        [ATTR_URL_FULL]: privateRoute ?? url,
         [ATTR_SERVER_ADDRESS]: serverAddress(url),
       },
     },
@@ -146,7 +122,7 @@ export async function tracedFetch(
         });
         return response;
       } catch (err) {
-        const recorded = chat
+        const recorded = privateRoute
           ? { name: errorKind(err), message: errorKind(err) }
           : err instanceof Error
             ? err
