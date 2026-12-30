@@ -366,6 +366,18 @@ describe("chat argv redaction", () => {
     ]);
   });
 
+  test("a flag value that looks like a flag is redacted", async () => {
+    const { redactArgv } = await import("./telemetry");
+    expect(
+      redactArgv(["chat", "search", "--service", "--internal-name", "x"]),
+    ).toEqual(["chat", "search", "--service", R, R]);
+    expect(redactArgv(["--token=SECRET", "chat", "list"])).toEqual([
+      R,
+      "chat",
+      "list",
+    ]);
+  });
+
   test("non-chat argv is unchanged", async () => {
     const { redactArgv } = await import("./telemetry");
     expect(redactArgv(["dashboard", "list", "--limit", "5"])).toEqual([

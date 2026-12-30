@@ -72,6 +72,12 @@ function sanitizeChatUrl(url: string): { url: string; route: string } | null {
   };
 }
 
+/** An error's code or class name. Its message and stack may quote the request URL. */
+function errorKind(err: unknown): string {
+  if (!(err instanceof Error)) return "Error";
+  return "code" in err && typeof err.code === "string" ? err.code : err.name;
+}
+
 /**
  * Low-cardinality span name for a request, e.g. "POST /v1/dataset/:id".
  *
@@ -146,13 +152,16 @@ export async function tracedFetch(
         });
         return response;
       } catch (err) {
+        const recorded = chat
+          ? { name: errorKind(err), message: errorKind(err) }
+          : err instanceof Error
+            ? err
+            : new Error(String(err));
         span.setStatus({
           code: SpanStatusCode.ERROR,
-          message: err instanceof Error ? err.message : String(err),
+          message: recorded.message,
         });
-        span.recordException(
-          err instanceof Error ? err : new Error(String(err)),
-        );
+        span.recordException(recorded);
         throw err;
       } finally {
         span.end();

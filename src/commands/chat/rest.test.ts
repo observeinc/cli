@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import {
+  FEATURE_NOT_ENABLED_MESSAGE,
+  formatApiError,
+} from "../../lib/format-error";
 import { getChat, listChats } from "../../rest/chat";
 import { ResponseError } from "../../rest/generated/runtime";
 import { chat, config, expandedChat } from "./fixtures";
@@ -88,4 +92,5 @@ test("makes HTTP failures available to the standard API error formatter", async 
     scope: "All",
   }).catch((error: unknown) => error);
   expect(error).toBeInstanceOf(ResponseError);
+  expect(await formatApiError(error)).toBe(FEATURE_NOT_ENABLED_MESSAGE);
 });

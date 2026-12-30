@@ -61,7 +61,7 @@ export function commandNameFromArgv(argv: string[]): string {
 }
 
 const CHAT_SUBCOMMANDS = new Set(["list", "search", "view"]);
-const CHAT_VALUE_FLAGS = new Set([
+const CHAT_FLAGS = new Set([
   "--start-time",
   "--end-time",
   "--alert-id",
@@ -71,9 +71,6 @@ const CHAT_VALUE_FLAGS = new Set([
   "--offset",
   "--max-messages",
   "--format",
-]);
-const CHAT_FLAGS = new Set([
-  ...CHAT_VALUE_FLAGS,
   "--all",
   "--json",
   "--help",
@@ -119,10 +116,6 @@ function redactChatArgv(argv: string[], start: number): string[] {
       result.push(arg);
     } else if (arg.startsWith("--")) {
       result.push(redactChatFlag(arg));
-      if (CHAT_VALUE_FLAGS.has(arg) && i + 1 < argv.length) {
-        result.push("<REDACTED>");
-        i++;
-      }
     } else {
       result.push("<REDACTED>");
     }

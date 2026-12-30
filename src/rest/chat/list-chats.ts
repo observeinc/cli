@@ -32,6 +32,5 @@ export async function listChats({
     config,
     path: "/v1/chats",
     query,
-    spanName: "GET /v1/chats",
   });
 }

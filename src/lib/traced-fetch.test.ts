@@ -119,6 +119,34 @@ describe("tracedFetch chat URL redaction", () => {
   });
 
   test.each([
+    "/v1/chats?query=secret",
+    "/v1/chats/secret",
+    "https://h/v1/chats/secret?expand=true",
+  ])("failed chat request %s records no error text", async (url) => {
+    const failure = Object.assign(new TypeError(`Failed to parse ${url}`), {
+      code: "ERR_INVALID_URL",
+    });
+    globalThis.fetch = (() =>
+      Promise.reject(failure)) as unknown as typeof fetch;
+    const error = await tracedFetch(url).catch((err: unknown) => err);
+    expect(error).toBe(failure);
+    const { name, attributes, status, events } =
+      exporter.getFinishedSpans()[0]!;
+    expect(status.message).toBe("ERR_INVALID_URL");
+    expect(events).toHaveLength(1);
+    expect(JSON.stringify({ name, attributes, status, events })).not.toContain(
+      "secret",
+    );
+  });
+
+  test("failed non-chat request keeps its error text", async () => {
+    globalThis.fetch = (() =>
+      Promise.reject(new Error("no route"))) as unknown as typeof fetch;
+    await tracedFetch("https://h/v1/dataset/1").catch(() => undefined);
+    expect(exporter.getFinishedSpans()[0]!.status.message).toBe("no route");
+  });
+
+  test.each([
     "https://h/v1/chatsfoo?query=s",
     "https://h/v1/foo/chats/abc?query=s",
   ])("lookalike URL %s is not treated as chat", async (url) => {

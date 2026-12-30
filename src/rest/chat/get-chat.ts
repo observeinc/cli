@@ -32,6 +32,5 @@ export async function getChat({ config, id }: { config: Config; id: string }) {
     config,
     path: `/v1/chats/${encodeURIComponent(id)}`,
     query: new URLSearchParams({ expand: "true" }),
-    spanName: "GET /v1/chats/:id",
   });
 }

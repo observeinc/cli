@@ -9,12 +9,10 @@ export async function requestChat<T>({
   config,
   path,
   query,
-  spanName,
 }: {
   config: Config;
   path: string;
   query: URLSearchParams;
-  spanName: string;
 }) {
   const api = createApiConfiguration(config);
   const headers = new Headers(api.headers);
@@ -23,11 +21,10 @@ export async function requestChat<T>({
 
   const base = api.basePath.replace(/\/+$/, "");
   const search = query.size ? `?${query}` : "";
-  const response = await tracedFetch(
-    `${base}${path}${search}`,
-    { method: "GET", headers },
-    { spanName },
-  );
+  const response = await tracedFetch(`${base}${path}${search}`, {
+    method: "GET",
+    headers,
+  });
   if (!response.ok) throw new ResponseError(response);
   return response.json() as Promise<T>;
 }
