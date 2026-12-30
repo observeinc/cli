@@ -376,6 +376,10 @@ describe("chat argv redaction", () => {
       [R, R, "chat", "search", R],
     ],
     [
+      ["--service", "pay", "--limit", "5", "chat", "search", "secret"],
+      ["--service", R, "--limit", R, "chat", "search", R],
+    ],
+    [
       ["help", "--service", "pay", "chat", "view", "secret"],
       ["help", "--service", R, "chat", "view", R],
     ],
@@ -397,14 +401,14 @@ describe("chat argv redaction", () => {
     ]);
   });
 
-  test("non-chat argv is unchanged", async () => {
-    const { redactArgv } = await import("./telemetry");
-    expect(redactArgv(["dashboard", "list", "--limit", "5"])).toEqual([
-      "dashboard",
-      "list",
-      "--limit",
-      "5",
-    ]);
+  test.each([
+    [["dashboard", "list", "--limit", "5"], "dashboard.list"],
+    [["dashboard", "list", "--match", "chat"], "dashboard.list"],
+    [["help", "docs", "--query", "chat"], "help.docs"],
+  ])("non-chat argv is unchanged: %j", async (argv, name) => {
+    const { redactArgv, commandNameFromArgv } = await import("./telemetry");
+    expect(redactArgv(argv)).toEqual(argv);
+    expect(commandNameFromArgv(argv)).toBe(name);
   });
 
   test("chat command name never includes values", async () => {
